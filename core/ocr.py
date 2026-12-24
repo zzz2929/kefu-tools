@@ -5,6 +5,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import ocr_engine
+
 PRICE_AT_END = re.compile(
     r"(?:[¥￥]\s*)?(\d{1,6}(?:[.,]\d{1,2})?)\s*(?:元|块)?\s*$"
 )
@@ -14,22 +16,15 @@ UNIT_WORDS = ("单价", "小计", "金额", "合计", "数量")
 
 _engine = None
 
-OCR_MISSING_MSG = (
-    "没有可用的 OCR 组件（rapidocr-onnxruntime / onnxruntime）。"
-    "其它功能不受影响；要识别图片，请用 Python 3.10–3.12 建环境后重新运行 start.bat，"
-    "或执行  pip install -r requirements-ocr.txt"
-)
+OCR_MISSING_MSG = ocr_engine.MISSING_MSG
 
 
 def get_engine():
     global _engine
     if _engine is None:
-        try:
-            from rapidocr_onnxruntime import RapidOCR
-        except Exception as exc:  # noqa: BLE001
-            raise RuntimeError(OCR_MISSING_MSG) from exc
-
-        _engine = RapidOCR()
+        if not ocr_engine.available():
+            raise RuntimeError(OCR_MISSING_MSG)
+        _engine = ocr_engine.Engine()
     return _engine
 
 
@@ -148,9 +143,8 @@ def parse_lines(lines: list[str], drop_keywords: list[str] | None = None) -> lis
 
 def recognize_image(image_path: str | Path, drop_keywords: list[str] | None = None) -> dict:
     engine = get_engine()
-    result, _ = engine(str(image_path))
-    boxes = result or []
-    lines = _cluster_lines([(b, t, s) for b, t, s in boxes])
+    rows = engine(str(image_path))
+    lines = _cluster_lines([(r["box"], r["text"], r["score"]) for r in rows if r["box"]])
     entries = parse_lines(lines, drop_keywords)
     return {"lines": lines, "items": entries}
 

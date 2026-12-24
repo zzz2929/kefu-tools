@@ -8,10 +8,10 @@ rem  No hardcoded interpreter or project path.
 rem  Interpreter lookup order:
 rem    1) KEFU_PYTHON environment variable (full path to python.exe)
 rem    2) .venv inside this folder (used as-is when present)
-rem    3) py -3.12 / 3.11 / 3.10, then py -3 (newest), then python from PATH
+rem    3) the py launcher (py -3), then python from PATH
 rem  Dependencies are split in two files:
 rem    requirements.txt      core (must install)
-rem    requirements-ocr.txt  offline OCR (optional, needs Python 3.10-3.12)
+rem    requirements-ocr.txt  offline OCR (optional: rapidocr 3.x + onnxruntime)
 rem  .venv\.deps-ok records that the core deps are installed, so a half-made
 rem  environment (venv created but install failed) is repaired on the next run.
 rem =====================================================================
@@ -22,16 +22,7 @@ set "BASEPY="
 
 if defined KEFU_PYTHON if exist "%KEFU_PYTHON%" set "BASEPY=%KEFU_PYTHON%"
 
-rem ---- prefer a Python that still has OCR wheels, newest first ----
-if not defined BASEPY (
-  for %%v in (3.12 3.11 3.10) do (
-    if not defined BASEPY (
-      py -%%v -c "import sys" >nul 2>nul
-      if not errorlevel 1 set "BASEPY=py -%%v"
-    )
-  )
-)
-
+rem ---- interpreter lookup ----
 if not defined BASEPY (
   where py >nul 2>nul
   if not errorlevel 1 set "BASEPY=py -3"
@@ -50,17 +41,6 @@ rem ---- existing .venv: run it, unless core deps were never installed ----
 if exist "%VENV_PY%" if exist "%DEPS_OK%" goto run
 
 if not exist "%VENV_PY%" goto mkVenv
-
-set "VENV_VER="
-"%VENV_PY%" -c "import sys;print(sys.version_info[0]*100+sys.version_info[1])" > "%TEMP%\kefu_pyver.txt" 2>nul
-set /p VENV_VER=<"%TEMP%\kefu_pyver.txt"
-del "%TEMP%\kefu_pyver.txt" >nul 2>nul
-if not defined VENV_VER goto deps
-if "%VENV_VER%"=="" goto deps
-if %VENV_VER% LSS 313 goto deps
-echo  [note] .venv uses a newer Python ^(3.%VENV_VER:~1%^): OCR wheels stop at 3.12.
-echo         Everything else works. To get poster OCR, install Python 3.12,
-echo         delete the .venv folder and run start.bat again.
 goto deps
 
 :mkVenv

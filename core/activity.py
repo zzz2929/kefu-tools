@@ -26,11 +26,9 @@ except Exception:  # noqa: BLE001
     np = None
     HAVE_CV = False
 
-OCR_MISSING_MSG = (
-    "没有可用的 OCR 组件（rapidocr-onnxruntime / onnxruntime）。"
-    "其它功能不受影响；要识别海报，请用 Python 3.10–3.12 建环境后重新运行 start.bat，"
-    "或在设置里把 KEFU_PYTHON 指向 python3.12。"
-)
+from . import ocr_engine
+
+OCR_MISSING_MSG = ocr_engine.MISSING_MSG
 
 NUM_ONLY = re.compile(r"^[0-9.]+$")
 MONEY_STRICT = re.compile(r"^\d{1,3}\.\d{2}$")
@@ -67,13 +65,9 @@ def get_engine():
     """大图检测：det_limit_side_len 放大后小字与价格更完整。"""
     global _engine
     if _engine is None:
-        try:
-            from rapidocr_onnxruntime import RapidOCR
-        except Exception as exc:  # noqa: BLE001
-            raise RuntimeError(OCR_MISSING_MSG) from exc
-
-        _engine = RapidOCR(
-            det_model_path="",
+        if not ocr_engine.available():
+            raise RuntimeError(OCR_MISSING_MSG)
+        _engine = ocr_engine.Engine(
             det_limit_side_len=1600,
             det_limit_type="max",
             text_score=0.35,
@@ -94,9 +88,12 @@ def _read_image(path: str | Path) -> np.ndarray:
 def _ocr_boxes(mat: np.ndarray, scale: float = 1.0) -> list[dict]:
     if scale != 1.0:
         mat = cv2.resize(mat, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-    res, _ = get_engine()(cv2.cvtColor(mat, cv2.COLOR_BGR2RGB))
+    rows = get_engine()(cv2.cvtColor(mat, cv2.COLOR_BGR2RGB))
     out = []
-    for box, text, score in (res or []):
+    for row in rows:
+        box, text, score = row["box"], row["text"], row["score"]
+        if not box:
+            continue
         xs = [p[0] for p in box]
         ys = [p[1] for p in box]
         out.append(
@@ -284,6 +281,16 @@ def _band_fragments(boxes: list[dict], tag: tuple[int, int, int, int]) -> tuple[
     return _join_fragments(frags), len(frags)
 
 
+def _dup_leading_digit(short: str, longer: str) -> bool:
+    """细看一遍时把斜体数字的笔画多认了一遍：整图读到 7.90，放大后读成 77.90。"""
+    return (
+        len(longer) == len(short) + 1
+        and longer[1:] == short
+        and longer[0] == short[0]
+        and short[:1].isdigit()
+    )
+
+
 def _read_tag(img: np.ndarray, tag: tuple[int, int, int, int], boxes: list[dict]) -> dict | None:
     """裁一块价签放大识别，再和整图碎片合并，取最像「两位小数价格」的那个。"""
     candidates: list[tuple[str, int]] = []  # (原始串, 加减分)
@@ -313,6 +320,12 @@ def _read_tag(img: np.ndarray, tag: tuple[int, int, int, int], boxes: list[dict]
         penalty = 0 if crop_best <= 2 else 1
         if frag_count > 2:
             penalty += 1
+        # 裁剪结果只是在整图结果前多重复了一位（7.90 -> 77.90），说明是斜体笔画被重复识别，
+        # 这种情况反过来信整图那一遍
+        for i, (raw, p) in enumerate(candidates):
+            if raw and _dup_leading_digit(band, raw):
+                candidates[i] = (raw, p + 2)
+                penalty = 0
         candidates.append((band, penalty))
 
     best = None

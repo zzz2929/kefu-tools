@@ -235,11 +235,11 @@ start.bat
    还没写：点那行右边的 `×` 删掉，或点「清空」全清（超过 1 条会先问一次）。已经写了：到右侧「本次已录入」找到那条点「撤销」，单元格恢复成写入前的样子。待导出清单只存在当前页面里，刷新浏览器会清空（表格文件不受影响）。
 
 10. **装依赖失败 / 启动报 `ModuleNotFoundError: No module named 'fastapi'`**
-    十有八九是 Python 版本太新。离线 OCR 用的 `rapidocr-onnxruntime` 最后一版只到 **Python 3.12**，在 3.13/3.14 上装不上；旧版 `start.bat` 是一条命令装全部，OCR 一失败，连 fastapi 都没装上。
-    现在依赖拆成两份：`requirements.txt`（核心，必须装）+ `requirements-ocr.txt`（OCR，可选，装不上只影响海报识别）。`start.bat` 也会先装核心、再试 OCR，失败只提示不中断，并自动换源重试（默认 / 清华 / 阿里云）。
-    - 只想让海报识别也能用：装一个 **Python 3.12**，删掉项目里的 `.venv` 再双击 `start.bat`（脚本会优先挑 `py -3.12`）；
-    - 或者不动 Python，临时指过去：`set KEFU_PYTHON=C:\Python312\python.exe` 再运行 `start.bat`；
-    - 手工排查：`.venv\Scripts\python.exe -m pip install -r requirements.txt`，装好了再 `-r requirements-ocr.txt`。
+    旧版 `start.bat` 是一条命令装全部，OCR 依赖一失败，连 fastapi 都没装上。现在依赖拆成两份：`requirements.txt`（核心，必须装）+ `requirements-ocr.txt`（OCR，可选，装不上只影响海报识别）。`start.bat` 会先装核心、再试 OCR，失败只提示不中断，并自动换源重试（默认 / 清华 / 阿里云）。
+    - OCR 现在用新版 `rapidocr` 3.x + `onnxruntime`，Python 3.11–3.14 都装得上（老包 `rapidocr-onnxruntime` 只到 3.12，已不再需要）；
+    - 只提示「Poster OCR unavailable」时，手工补一次：`.venv\Scripts\python.exe -m pip install -r requirements-ocr.txt`；
+    - 老机器上仍装着 `rapidocr-onnxruntime` 也能跑，两代包由 `core/ocr_engine.py` 自动适配。
+
 
 
 ---
@@ -250,12 +250,13 @@ start.bat
 kefu tool/
 ├─ start.bat            启动入口（创建环境 + 装依赖 + 起服务 + 开浏览器）
 ├─ requirements.txt     核心依赖（fastapi / uvicorn / openpyxl …）
-├─ requirements-ocr.txt OCR 依赖（可选：numpy / opencv / rapidocr，需 Python 3.10–3.12）
+├─ requirements-ocr.txt OCR 依赖（可选：rapidocr 3.x + onnxruntime，Python 3.11+）
 ├─ app.py               FastAPI 应用：路由与写入编排
 ├─ core/
 │  ├─ config.py         配置 / 备份
 │  ├─ database.py       商品库（SQLite）检索
 │  ├─ ocr.py            RapidOCR + 小票行解析
+│  ├─ ocr_engine.py     OCR 引擎适配（新版 rapidocr 3.x / 老版 rapidocr-onnxruntime 都能跑）
 │  ├─ activity.py       活动海报识别（价签切块 + 名称关联）
 │  ├─ ocr_memory.py     OCR 纠错记忆（手改 → 下次自动套用）
 │  ├─ excel_month.py    月度矩阵表：表头探测、行列定位、补列、公式修复
@@ -271,7 +272,8 @@ kefu tool/
 └─ tests/
    ├─ selftest.py       核心逻辑自检（在临时副本上跑，不动原表）
    ├─ http_selftest.py  接口自检（含一次写入+撤销）
-   └─ round2_selftest.py 改版自检（tab 过滤 / 退货读取 / 海报识别）
+   ├─ round2_selftest.py 改版自检（tab 过滤 / 退货读取 / 海报识别）
+   └─ ocr_ab.py         同一张海报在新旧 OCR 引擎下的结果对比
 ```
 
 自检命令（项目根目录，解释器用哪个都行，`.venv` 已激活就直接写 `python`）：
@@ -294,6 +296,6 @@ python tests\round2_selftest.py
 
 - 后端：Python 3.13 + FastAPI + Uvicorn
 - 表格：openpyxl（保留公式、合并单元格、样式）
-- OCR：RapidOCR（ONNXRuntime，离线，中文）
+- OCR：RapidOCR 3.x（`rapidocr` + `onnxruntime`，离线，中文；老版 `rapidocr-onnxruntime` 也兼容）
 - 存储：SQLite
 - 前端：原生 HTML/CSS/JS + GSAP 3.13（动效库已放进 static/vendor/，离线可用，无需构建）

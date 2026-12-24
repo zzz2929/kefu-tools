@@ -1,6 +1,7 @@
 # 海报 / 小票识别用的离线 OCR（可选）
 # 装不上不影响启动，其它功能照常用；只有「每日活动」识别时会提示缺组件。
-# 需要 Python 3.10–3.12（rapidocr-onnxruntime 1.3+ 已要求 <3.13，1.2.3 是目前最后可用的版本）
+# rapidocr 3.x 是合并版（纯 Python 轮子），推理引擎要单独装 onnxruntime。
+# Python 3.11+ 都有对应轮子；老版本环境也可退回 rapidocr-onnxruntime（见 README）。
+rapidocr>=3.10
+onnxruntime>=1.20
 numpy>=1.26
-opencv-python>=4.8
-rapidocr-onnxruntime>=1.2.3,<1.3
