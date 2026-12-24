@@ -44,7 +44,10 @@ NOISE_NAMES = {
     "超低价", "超低", "低价", "惊爆价", "惊爆", "抢购", "秒杀", "爆款", "新品", "上市",
     "特惠价", "超值价", "今日特价", "促销", "大促销", "限时特惠", "特惠价", "冰点价",
 }
-NOISE_PARTS = ("活动时间", "营业时间", "扫码", "生活", "特惠", "促销", "推荐", "元/", "元／", "元斤", "超低价")
+NOISE_PARTS = (
+    "活动时间", "营业时间", "扫码", "生活", "特惠", "促销", "推荐", "元/", "元／", "元斤", "超低价",
+    "地址", "电话", "微信", "关注", "门店", "客服", "热线",
+)
 
 # 单位类文字（元/斤、元/袋…）不能当商品名，也不参与合并
 UNIT_LIKE = re.compile(r"^(?:元|完)?\s*[/／]?\s*(?:斤|袋|个|套|桶|提|件|台|包|折|捆|把|盒|瓶|支|只|双|卷|颗|枚|张|公斤|kg)$")
@@ -440,38 +443,235 @@ def _pick_name(names: list[dict], tag: tuple[int, int, int, int]) -> dict | None
     return _best(d_min + max(hh * 0.65, d_min * 0.6)) or _best(None)
 
 
-# ---------------------------------------------------------------- 兜底解析
-def _fallback_items(boxes: list[dict]) -> list[dict]:
-    """没有黄底价签时（普通价签/小票式海报），按「数字块 + 上方最近名称」配对。"""
-    names = _name_candidates(boxes)
-    items = []
+# ---------------------------------------------------------------- 通用解析（价格锚点）
+# 不认模板、不认颜色：只要海报是「商品名在上、价格在下」这种常见卡片排法，
+# 就用价格当锚点，回头找它正上方最近的名字；名字读完价格没读出来的，
+# 再把这张卡片的区域单独裁出来放大重读一遍。
+PRICE_IN_TEXT = re.compile(r"(?<!\d)(\d{1,3})\s*[.,，。·•:：]\s*(\d{1,2})(?!\d)")
+UNIT_TAIL = re.compile(r"^[元完]\s*[/／]?\s*([\u4e00-\u9fff0-9A-Za-z]{0,3})")
+UNIT_ONLY = re.compile(r"^[元完]\s*[/／]?\s*([\u4e00-\u9fff0-9A-Za-z]{0,3})$")
+# 卡片角标（爆款直降 / 限时特惠 / 秒杀…）不是商品名
+BADGE_PARTS = ("爆", "降", "促", "特惠", "限时", "抢", "秒", "惠", "款")
+TIME_LIKE = re.compile(r"\d{1,2}\s*[:：]\s*\d{2}")
+
+
+def _price_hits(boxes: list[dict]) -> tuple[list[dict], list[dict]]:
+    """抽「价格锚点」和「只有单位没有价」的文字块。
+
+    能吃下这些写法：``2.80元/捆``、``9.90元/2盒``、``0.99``（单位另起一块）。
+    一块里串了多格价格时，按字符位置换算成各自的 x，后面才好配名字。
+    """
+    hits: list[dict] = []
+    units: list[dict] = []
     for b in boxes:
         t = b["text"].replace(" ", "")
-        m = re.fullmatch(r"(\d{1,3})[.,](\d{2})", t)
-        if not m:
+        if not t:
             continue
-        price = f"{m.group(1)}.{m.group(2)}"
-        cx = (b["x0"] + b["x1"]) / 2
-        cand = None
-        for n in names:
-            if n["y1"] > b["y0"] + b["h"] * 0.3:
+        if TIME_LIKE.search(t):  # 「早8:00-晚9:00」不是价格
+            continue
+        found = list(PRICE_IN_TEXT.finditer(t))
+        if found:
+            width = b["x1"] - b["x0"]
+            for m in found:
+                raw = f"{m.group(1)}.{m.group(2)}"
+                tail = t[m.end():]
+                unit = ""
+                um = UNIT_TAIL.match(tail)
+                if um:
+                    g = um.group(1)
+                    # 「88元007」里的 007 是价格被多读的一截，不是单位
+                    if not g.isdigit():
+                        unit = _normalize_unit("元" + ("/" + g if g else ""))
+                score = 5 if len(m.group(1)) <= 2 else 4
+                if CJK.search(t) and len(t) > len(raw) + 2:
+                    score -= 1
+                hits.append(
+                    {
+                        "raw": raw,
+                        "x0": b["x0"] + width * m.start() / max(1, len(t)),
+                        "x1": b["x0"] + width * m.end() / max(1, len(t)),
+                        "y0": b["y0"],
+                        "y1": b["y1"],
+                        "h": max(b["h"], 8.0),
+                        "unit": unit,
+                        "score": max(1, score),
+                    }
+                )
+            continue
+        um = UNIT_ONLY.match(t)
+        if um and len(t) <= 6:
+            units.append({**b, "unit": _normalize_unit(t)})
+    return hits, units
+
+
+def _attach_units(hits: list[dict], units: list[dict]) -> None:
+    """把另起一块的「元/斤」贴到同一行、紧右边那个价格上。"""
+    for u in units:
+        ucy = (u["y0"] + u["y1"]) / 2
+        best: tuple[float, dict] | None = None
+        for h in hits:
+            # 已经带单位的就别覆盖了；只有原来光秃秃一个「元」时，才换成信息更全的「元/件」
+            if h["unit"] and not (h["unit"] == "元" and "/" in u["unit"]):
                 continue
-            if b["y0"] - n["y1"] > b["h"] * 6:
+            if not (h["y0"] - h["h"] * 0.5 <= ucy <= h["y1"] + h["h"] * 1.2):
                 continue
-            if min(n["x1"], b["x1"]) - max(n["x0"], b["x0"]) <= 0:
+            if u["x1"] <= h["x0"]:
+                continue  # 单位在价格左边，不是这一格的
+            score = -abs(u["x0"] - h["x1"])
+            if best is None or score > best[0]:
+                best = (score, h)
+        if best:
+            best[1]["unit"] = u["unit"]
+
+
+def _name_pool(boxes: list[dict], price_h: float) -> list[dict]:
+    """候选商品名：去掉角标、促销语、和价格字差距过大的文字。"""
+    out = []
+    for b in _name_candidates(boxes):
+        t = b["text"]
+        if any(p in t for p in BADGE_PARTS):
+            continue
+        if price_h:
+            if b["h"] < max(16.0, price_h * 0.28) or b["h"] > price_h * 2.6:
                 continue
-            if cand is None or n["y1"] > cand["y1"]:
-                cand = n
+        out.append(b)
+    return out
+
+
+def _pair_name(hit: dict, names: list[dict], used: set[int]) -> int | None:
+    """给一个价格找它正上方最近的名字：横向要压得住，纵向越近越好。"""
+    ph = hit["h"]
+    pw = max(1.0, hit["x1"] - hit["x0"])
+    hcx = (hit["x0"] + hit["x1"]) / 2
+    best: tuple[float, int] | None = None
+    for i, n in enumerate(names):
+        if i in used:
+            continue
+        if n["y1"] > hit["y0"] + ph * 0.45:
+            continue
+        if n["y0"] < hit["y0"] - ph * 5.0:
+            continue
+        nw = max(1.0, n["x1"] - n["x0"])
+        ov = min(n["x1"], hit["x1"]) - max(n["x0"], hit["x0"])
+        ratio = max(0.0, ov) / min(nw, pw)
+        cx_gap = abs((n["x0"] + n["x1"]) / 2 - hcx)
+        if ratio < 0.25 and cx_gap > pw:
+            continue
+        gap = max(0.0, hit["y0"] - n["y1"])
+        score = ratio * 3 + (1.0 - min(gap / (ph * 5.0), 1.0))
+        if best is None or score > best[0]:
+            best = (score, i)
+    return best[1] if best else None
+
+
+def _reread_card(img: np.ndarray, name: dict) -> dict | None:
+    """这张卡片的价格没读出来：按名字的位置裁一圈，放大 2.6～3.2 倍再读一次。
+
+    裁剪窗口大小会明显影响识别率（同一张卡，窗口偏窄就读不出 99.00），
+    所以一轮里把几组窗口都试一遍，只管把这一格读出来为止。
+    """
+    h = max(8.0, name["h"])
+    H, W = img.shape[:2]
+    windows = ((1.5, 0.9, 2.2), (1.0, 0.45, 1.7), (2.0, 0.9, 2.4), (1.0, 0.9, 2.0))
+    best: dict | None = None
+    for scale in (2.6, 3.2):
+        for xpad, up, down in windows:
+            x0 = int(max(0, name["x0"] - h * xpad))
+            x1 = int(min(W, name["x1"] + h * xpad))
+            y0 = int(max(0, name["y1"] - h * up))
+            y1 = int(min(H, name["y1"] + h * down))
+            if x1 - x0 < 12 or y1 - y0 < 12:
+                continue
+            hits, units = _price_hits(_ocr_boxes(img[y0:y1, x0:x1], scale=scale))
+            _attach_units(hits, units)
+            for h2 in hits:
+                h2["x0"] += x0
+                h2["x1"] += x0
+                h2["y0"] += y0
+                h2["y1"] += y0
+                cx = (h2["x0"] + h2["x1"]) / 2
+                if not (x0 <= cx <= x1):
+                    continue
+                # 同样像价格时，优先带单位的那次（「99.00元/件」比「99.00元」更有用）
+                key = (h2["score"], 1 if "/" in h2["unit"] else 0, 1 if h2["unit"] else 0, len(h2["raw"]))
+                best_key = (
+                    (best["score"], 1 if "/" in best["unit"] else 0, 1 if best["unit"] else 0, len(best["raw"]))
+                    if best
+                    else None
+                )
+                if best_key is None or key > best_key:
+                    best = h2
+        if best and best["score"] >= 4:
+            return best
+    return best
+
+
+def _anchor_items(img: np.ndarray, boxes: list[dict], reread: bool = True) -> list[dict]:
+    hits, units = _price_hits(boxes)
+    _attach_units(hits, units)
+    if not hits:
+        return []
+    med_h = sorted(h["h"] for h in hits)[len(hits) // 2] or 10.0
+    names = _name_pool(boxes, med_h)
+    hits.sort(key=lambda h: (round(h["y0"] / max(1.0, med_h * 0.7)), h["x0"]))
+
+    # 同一横排的商品名应当对齐：只出现在一个位置的短名字，多半是卡片角标
+    band_count: dict[int, int] = {}
+    med_name_h = (sorted(n["h"] for n in names) or [med_h])[len(names) // 2] if names else med_h
+    for n in names:
+        band = round(((n["y0"] + n["y1"]) / 2) / max(1.0, med_name_h * 0.9))
+        band_count[band] = band_count.get(band, 0) + 1
+
+    def _lonely(n: dict) -> bool:
+        band = round(((n["y0"] + n["y1"]) / 2) / max(1.0, med_name_h * 0.9))
+        return band_count.get(band, 0) <= 1 and len(n["text"]) <= 4
+
+    used: set[int] = set()
+    items: list[dict] = []
+    for hit in hits:
+        idx = _pair_name(hit, names, used)
+        name = ""
+        if idx is not None:
+            used.add(idx)
+            name = names[idx]["text"]
+        if not name and hit["score"] < 4:
+            continue  # 没名字又不像价格（页眉页脚里的零碎数字），不当一条
         items.append(
             {
-                "name": cand["text"] if cand else "",
-                "price": price,
-                "unit": "",
-                "ok": bool(cand),
-                "source": "兜底",
-                "box": b,
+                "name": name,
+                "price": hit["raw"],
+                "unit": hit["unit"],
+                "ok": bool(name) and hit["score"] >= 4,
+                "source": "价格锚点",
+                "y": hit["y0"],
+                "x": hit["x0"],
+                "label": "",
             }
         )
+
+    # 名字读到了、价格没读到的格子：单独裁出来重读，仍没有就先留空等人工补
+    for i, n in enumerate(names):
+        if i in used:
+            continue
+        if not (med_h * 0.3 <= n["h"] <= med_h * 2.2):
+            continue
+        hit = _reread_card(img, n) if reread else None
+        if not hit and _lonely(n):
+            continue  # 孤零零一小块、又读不出价格：是角标不是商品
+        items.append(
+            {
+                "name": n["text"],
+                "price": hit["raw"] if hit else "",
+                "unit": hit["unit"] if hit else "",
+                "ok": bool(hit) and hit["score"] >= 4,
+                "source": "卡片重读" if hit else "待补价格",
+                "y": hit["y0"] if hit else n["y0"],
+                "x": hit["x0"] if hit else n["x0"],
+                "label": "",
+            }
+        )
+
+    items.sort(key=lambda it: (round(it["y"] / max(1.0, med_h * 0.7)), it["x"]))
     return items
 
 
@@ -488,7 +688,12 @@ def recognize_activity(image_path: str | Path) -> dict:
     names = _name_candidates(boxes)
     tags = _yellow_tags(img)
 
-    items: list[dict] = []
+    # 两套解析各自跑，谁认得更全用谁：
+    #   ① 通用价格锚点（不看模板/颜色，任何「名字在上价格在下」的海报都能试）
+    #   ② 黄底价签网格（老版海报那种黄底大字价格，裁块放大更准）
+    # 先跑便宜的通用解析（不做卡片重读）；只有当它才是赢家时，才补跑一次带重读的。
+    general = _anchor_items(img, boxes, reread=False)
+    tag_items: list[dict] = []
     if len(tags) >= 3:
         tags.sort(key=lambda t: (t[1], t[0]))
         heights = sorted(t[3] for t in tags)
@@ -510,7 +715,7 @@ def recognize_activity(image_path: str | Path) -> dict:
                     continue
                 name_box = _pick_name(names, tag)
                 name = name_box["text"] if name_box else ""
-                items.append(
+                tag_items.append(
                     {
                         "name": name,
                         "price": res["price"],
@@ -518,11 +723,21 @@ def recognize_activity(image_path: str | Path) -> dict:
                         "label": res["label"],
                         "ok": bool(name) and res["ok"] and res["score"] >= 3,
                         "raw": res["raw"],
-                        "box": (tag[0], tag[1]),
                     }
                 )
+
+    def quality(rows: list[dict]) -> tuple[int, int]:
+        """先比「有名字也有价格」的条数，再比总条数。"""
+        full = sum(1 for it in rows if it.get("name") and it.get("price"))
+        return full, len(rows)
+
+    if tag_items and quality(tag_items) >= quality(general):
+        items, mode = tag_items, "价签网格"
     else:
-        items = _fallback_items(boxes)
+        # 通用解析当赢家：这时才值得为「名字有、价格没读到」的格子补一次卡片重读
+        if any(not it.get("price") or not it.get("name") for it in general):
+            general = _anchor_items(img, boxes, reread=True)
+        items, mode = general, "通用布局"
 
     for it in items:
         it.pop("box", None)
@@ -534,13 +749,16 @@ def recognize_activity(image_path: str | Path) -> dict:
             it["deduped"] = True
         if not it.get("name"):
             it["ok"] = False  # 只认到价签没认到名字，必须人工补
+        it.pop("box", None)
+        it.pop("x", None)
+        it.pop("y", None)
     found = sum(1 for it in items if it["name"])
     return {
         "items": items,
         "lines": lines,
         "count": len(items),
         "named": found,
-        "mode": "价签网格" if len(tags) >= 3 else "通用文本",
+        "mode": mode,
         "size": {"w": int(img.shape[1]), "h": int(img.shape[0])},
     }
 

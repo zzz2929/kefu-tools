@@ -1203,7 +1203,7 @@ $('#activityRun').addEventListener('click', async () => {
   const btn = $('#activityRun');
   btn.disabled = true;
   btn.textContent = '识别中…';
-  $('#activityStatus').textContent = '正在逐块识别价签，20 秒左右…';
+  $('#activityStatus').textContent = '正在识别海报，10 秒左右…';
   const fd = new FormData();
   actBlobs.forEach((f, i) => fd.append('files', f, f.name || `poster_${i + 1}.png`));
   const res = await api('/api/activity', { method: 'POST', body: fd });
@@ -1237,7 +1237,7 @@ $('#activityRun').addEventListener('click', async () => {
   $('#activityStatus').textContent =
     `识别到 ${state.actItems.length} 条${corrected ? ` · 记忆纠正 ${corrected} 条` : ''}${need ? ` · ${need} 条待核对` : ''}`;
   if (!state.actItems.length) {
-    toast('没有识别到价签，请看原始文本', 'err');
+    toast('没有识别到商品价格，请看原始文本', 'err');
     return;
   }
   if (need) {
