@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>客服台账 · 商超每日工作台</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261224b" />
+  <link rel="stylesheet" href="/static/style.css?v=20261224f" />
 </head>
 <body>
   <div class="app">
@@ -116,7 +116,7 @@
                 </div>
               </div>
               <div class="draft-list" id="salesDraftList"></div>
-              <p class="tiny" id="salesDraftTip">还没写进表格，可以删行；一次性写入后，同一天同一商品会在表里累加。</p>
+              <p class="tiny" id="salesDraftTip">还没写进表格，数量、表、销售/入库都能就地改，也能删行；一次性写入后，同一天同一商品会在表里累加。</p>
             </div>
           </div>
 
@@ -210,7 +210,7 @@
                 </div>
               </div>
               <div class="draft-list" id="returnDraftList"></div>
-              <p class="tiny" id="returnDraftTip">确认后一次性写进当天的退货表（写前自动备份）；没写入前都可以删行。</p>
+              <p class="tiny" id="returnDraftTip">数量、单价、金额、原因、区域都能就地改（改区域会重新分段）；确认后一次性写进当天退货表，写前自动备份。</p>
             </div>
           </div>
 
@@ -565,7 +565,7 @@
   </div>
 
   <div class="toast-wrap" id="toastWrap"></div>
-  <script src="/static/vendor/gsap.min.js?v=20261224b"></script>
-  <script src="/static/app.js?v=20261224b"></script>
+  <script src="/static/vendor/gsap.min.js?v=20261224f"></script>
+  <script src="/static/app.js?v=20261224f"></script>
 </body>
 </html>

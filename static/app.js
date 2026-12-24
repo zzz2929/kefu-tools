@@ -531,7 +531,26 @@ function draftKey(d) {
   return `${d.table}|${d.mode}|${d.allowAppend ? 1 : 0}`;
 }
 
-function renderDraftSales() {
+function tableOptions(selected) {
+  return (state.data?.tables || [])
+    .filter((t) => t.enabled)
+    .map((t) => `<option value="${t.key}"${t.key === selected ? ' selected' : ''}>${escapeHtml(t.label || t.key)}</option>`)
+    .join('');
+}
+
+function optionList(values, current, placeholder) {
+  const opts = (values || []).map(
+    (v) => `<option value="${escapeHtml(v)}"${v === current ? ' selected' : ''}>${escapeHtml(v)}</option>`
+  );
+  return `<option value=""${current ? '' : ' selected'}>${escapeHtml(placeholder)}</option>${opts.join('')}`;
+}
+
+function draftIndexOf(el) {
+  const item = el.closest('[data-idx]');
+  return item ? Number(item.dataset.idx) : -1;
+}
+
+function renderDraftSales(animate = true) {
   const box = $('#salesDraftBox');
   const list = $('#salesDraftList');
   $('#salesDraftCount').textContent = state.draftSales.length;
@@ -543,24 +562,55 @@ function renderDraftSales() {
   list.innerHTML = state.draftSales
     .map(
       (d, i) => `
-      <div class="draft-item ${d.err ? 'err' : ''}">
-        <div>
-          <div class="di-name">${escapeHtml(d.name)}</div>
-          <div class="di-sub">${escapeHtml(shortLabel(d.table))} · ${d.mode === 'stock' ? '记入库' : '记销售'}${d.allowAppend ? ' · 追加表尾' : ''}${d.err ? ' · ' + escapeHtml(d.err) : ''}</div>
+      <div class="draft-item ${d.err ? 'err' : ''}" data-idx="${i}">
+        <div class="di-main">
+          <div class="di-head">
+            <span class="di-name">${escapeHtml(d.name)}</span>
+            <input class="di-num" type="number" step="any" value="${d.qty}" data-edit="qty" title="要写进表里的数量，直接改这里">
+          </div>
+          <div class="di-editrow">
+            <select class="di-sel" data-edit="table" title="写进哪张表">${tableOptions(d.table)}</select>
+            <select class="di-sel" data-edit="mode" title="记销售（负数）还是记入库（正数）">
+              <option value="sale"${d.mode === 'sale' ? ' selected' : ''}>记销售</option>
+              <option value="stock"${d.mode === 'stock' ? ' selected' : ''}>记入库</option>
+            </select>
+            ${d.allowAppend ? '<span class="di-tag">追加表尾</span>' : ''}
+            ${d.err ? `<span class="di-err">${escapeHtml(d.err)}</span>` : ''}
+          </div>
         </div>
-        <div class="di-qty">${d.qty}</div>
         <button class="di-x" data-draft-del="${i}" title="从待导出里删掉">×</button>
       </div>`
     )
     .join('');
-  $$('[data-draft-del]', list).forEach((btn) =>
-    btn.addEventListener('click', () => {
-      state.draftSales.splice(Number(btn.dataset.draftDel), 1);
-      renderDraftSales();
-    })
-  );
-  animateRows(list, '.draft-item');
+  if (animate) animateRows(list, '.draft-item');
 }
+
+/* 清单里的编辑：数量边打边存，换表/换模式即时生效 */
+$('#salesDraftList').addEventListener('click', (e) => {
+  const del = e.target.closest('[data-draft-del]');
+  if (!del) return;
+  state.draftSales.splice(Number(del.dataset.draftDel), 1);
+  renderDraftSales();
+});
+
+$('#salesDraftList').addEventListener('input', (e) => {
+  const el = e.target.closest('input[data-edit="qty"]');
+  if (!el) return;
+  const d = state.draftSales[draftIndexOf(el)];
+  const v = Number(el.value);
+  if (!d || !Number.isFinite(v) || v === 0) return;
+  d.qty = v;
+});
+
+$('#salesDraftList').addEventListener('change', (e) => {
+  const el = e.target.closest('select[data-edit]');
+  if (!el) return;
+  const d = state.draftSales[draftIndexOf(el)];
+  if (!d) return;
+  const field = el.dataset.edit;
+  if (field !== 'table' && field !== 'mode') return;
+  d[field] = el.value;
+});
 
 async function commitDraftSales() {
   if (!state.draftSales.length) return;
@@ -878,7 +928,7 @@ function sortByRegion(items) {
     .map((x) => ({ d: x.d, i: x.i }));
 }
 
-function renderDraftReturns() {
+function renderDraftReturns(animate = true) {
   const box = $('#returnDraftBox');
   const list = $('#returnDraftList');
   const total = state.draftReturns.length;
@@ -888,6 +938,8 @@ function renderDraftReturns() {
     list.innerHTML = '';
     return;
   }
+  const reasons = state.data?.returns?.reasons || [];
+  const regions = state.data?.returns?.regions || [];
   const rows = sortByRegion(state.draftReturns);
   let html = '';
   let n = 0;
@@ -903,25 +955,106 @@ function renderDraftReturns() {
         <span class="dg-sum">${escapeHtml(formatMoney(sum))}</span>
       </div>`;
     group.forEach(({ d, i }) => {
-      html += `<div class="draft-item">
-        <div>
-          <div class="di-name">${escapeHtml(d.name)}</div>
-          <div class="di-sub">${escapeHtml(d.reason || '—')} · ${escapeHtml(formatMoney(d.price))} × ${d.qty} = ${escapeHtml(formatMoney(d.amount))}</div>
+      html += `<div class="draft-item" data-idx="${i}">
+        <div class="di-main">
+          <div class="di-head">
+            <span class="di-name">${escapeHtml(d.name)}</span>
+            <input class="di-num di-amount" type="number" step="0.01" value="${Number(d.amount || 0).toFixed(2)}" data-edit="amount" title="金额；手改过就以你填的为准，再改数量或单价会按公式重算">
+          </div>
+          <div class="di-editrow">
+            <label>数量<input class="di-num" type="number" step="any" value="${d.qty}" data-edit="qty"></label>
+            <label>单价<input class="di-num" type="number" step="any" value="${d.price}" data-edit="price"></label>
+            <select class="di-sel" data-edit="reason" title="退货原因">${optionList(reasons, d.reason, '原因')}</select>
+            <select class="di-sel" data-edit="region" title="区域，改完按区域重新分段">${optionList(regions, d.region, '区域')}</select>
+          </div>
         </div>
-        <div class="di-qty">${escapeHtml(formatMoney(d.amount))}</div>
         <button class="di-x" data-draft-del="${i}" title="从待导出里删掉">×</button>
       </div>`;
     });
     n = m;
   }
   list.innerHTML = html;
-  $$('[data-draft-del]', list).forEach((btn) =>
-    btn.addEventListener('click', () => {
-      state.draftReturns.splice(Number(btn.dataset.draftDel), 1);
-      renderDraftReturns();
-    })
-  );
-  animateRows(list, '.draft-item');
+  if (animate) animateRows(list, '.draft-item');
+}
+
+$('#returnDraftList').addEventListener('click', (e) => {
+  const del = e.target.closest('[data-draft-del]');
+  if (!del) return;
+  state.draftReturns.splice(Number(del.dataset.draftDel), 1);
+  renderDraftReturns();
+});
+
+/* 数量/单价/金额边打边存：改数量或单价就按公式重算金额 */
+$('#returnDraftList').addEventListener('input', (e) => {
+  const el = e.target.closest('input[data-edit]');
+  if (!el) return;
+  const d = state.draftReturns[draftIndexOf(el)];
+  if (!d) return;
+  const field = el.dataset.edit;
+  const v = Number(el.value);
+  if (!Number.isFinite(v)) return;
+  if (field === 'amount') {
+    d.amount = trunc2(v);
+    d.amountManual = true;
+    return;
+  }
+  if (field !== 'qty' && field !== 'price') return;
+  d[field] = v;
+  d.amount = moneyOf(d.qty, d.price);
+  d.amountManual = false;
+  const amt = el.closest('.di-main')?.querySelector('input[data-edit="amount"]');
+  if (amt) amt.value = d.amount.toFixed(2);
+});
+
+/* 离开输入框 / 换下拉：只刷小计和分段，不重画整张清单（重画会把手里的输入框换掉） */
+$('#returnDraftList').addEventListener('change', (e) => {
+  const el = e.target.closest('[data-edit]');
+  if (!el) return;
+  const d = state.draftReturns[draftIndexOf(el)];
+  if (!d) return;
+  if (el.tagName === 'SELECT') {
+    const field = el.dataset.edit;
+    if (field === 'reason') {
+      d.reason = el.value;
+      return;
+    }
+    if (field === 'region') {
+      d.region = el.value;
+      renderDraftReturns(false); // 区域变了要重新分段排序
+      return;
+    }
+    return;
+  }
+  refreshReturnSums();
+});
+
+/* 按当前 state 重算每段的小计与条数，不碰输入框 */
+function refreshReturnSums() {
+  const list = $('#returnDraftList');
+  if (!list) return;
+  let groupEl = null;
+  let sum = 0;
+  let count = 0;
+  const flush = () => {
+    if (!groupEl) return;
+    const meta = groupEl.querySelector('.dg-meta');
+    const val = groupEl.querySelector('.dg-sum');
+    if (meta) meta.textContent = `${count} 条`;
+    if (val) val.textContent = formatMoney(sum);
+  };
+  Array.from(list.children).forEach((el) => {
+    if (el.classList.contains('draft-group')) {
+      flush();
+      groupEl = el;
+      sum = 0;
+      count = 0;
+    } else if (el.classList.contains('draft-item')) {
+      const d = state.draftReturns[Number(el.dataset.idx)];
+      sum += Number(d?.amount) || 0;
+      count += 1;
+    }
+  });
+  flush();
 }
 
 

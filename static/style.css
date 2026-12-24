@@ -1084,33 +1084,57 @@ body.tour-open { overflow: hidden; }
 }
 .draft-item {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center; gap: 10px;
-  padding: 7px 2px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start; gap: 8px;
+  padding: 8px 2px;
   border-top: 1px dotted var(--rule-2);
 }
 .draft-list .draft-item:first-child { border-top: 1px solid var(--ink); }
 .draft-list .draft-group + .draft-item { border-top: 1px dotted var(--rule-2); }
-.di-name { font-size: 12.5px; line-height: 1.35; }
-.di-sub {
-  margin-top: 2px;
-  font-family: var(--mono);
-  font-size: 10px; letter-spacing: .02em;
-  color: var(--muted);
+.di-main { min-width: 0; }
+.di-head { display: flex; align-items: center; gap: 8px; }
+.di-name {
+  flex: 1 1 auto; min-width: 0;
+  font-size: 12.5px; line-height: 1.35;
+  overflow-wrap: anywhere;
 }
-.di-qty {
-  font-family: var(--mono);
-  font-size: 12.5px;
+/* 清单里就地改数：数量 / 单价 / 金额三个小输入框统一这套 */
+.di-num, .di-sel {
+  font-family: var(--mono); font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
-  text-align: right;
-  white-space: nowrap;
+  background: rgba(255, 255, 255, .55);
+  border: 1px solid var(--rule-2);
+  border-radius: 1px;
+  padding: 2px 4px;
+}
+.di-num { width: 62px; text-align: right; }
+.di-num:focus, .di-sel:focus {
+  outline: none; border-color: var(--ink); background: #fff;
+}
+.di-amount { width: 72px; font-weight: 600; color: var(--ink); }
+.di-sel { max-width: 152px; }
+.di-editrow {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  margin-top: 5px;
+}
+.di-editrow > label {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: .06em;
+  color: var(--muted);
+}
+.di-tag {
+  font-family: var(--mono); font-size: 9px; letter-spacing: .08em;
+  color: var(--amber); border: 1px solid currentColor; padding: 0 3px;
+}
+.di-err {
+  font-family: var(--mono); font-size: 10px; color: var(--red);
 }
 .di-x {
+  align-self: start;
   border: 0; background: none; padding: 0 3px;
   color: var(--muted-2); font-size: 14px; line-height: 1;
 }
 .di-x:hover { color: var(--red); }
 .draft-item.err { background: var(--red-soft); }
-.draft-item.err .di-sub { color: var(--red); }
 .draft-box > p.tiny { margin: 8px 0 0; }
