@@ -185,6 +185,21 @@ function formatMoney(v) {
   return Number.isFinite(n) ? n.toFixed(2).replace(/\.00$/, '') : String(v);
 }
 
+/* 金额：先乘再截两位，第三位直接舍去（不进位）。
+   toFixed(4) 这一步只是抹掉 0.1+0.2 那类浮点噪声，比如 15.20176 会被压回 1520.1760 分。 */
+function trunc2(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.trunc(Number((n * 100).toFixed(4))) / 100;
+}
+
+function moneyOf(qty, price) {
+  const q = Number(qty);
+  const p = Number(price);
+  if (!Number.isFinite(q) || !Number.isFinite(p) || !q || !p) return 0;
+  return trunc2(q * p);
+}
+
 /* ---------------- 视图切换 ---------------- */
 function switchView(name) {
   state.view = name;
@@ -793,7 +808,7 @@ function setSelectIfExists(sel, value) {
 function updateReturnAmount() {
   const qty = parseFloat($('#returnQty').value) || 0;
   const price = parseFloat($('#returnPrice').value) || 0;
-  $('#returnAmount').value = qty && price ? (Math.round(qty * price * 100) / 100).toFixed(2) : '';
+  $('#returnAmount').value = qty && price ? moneyOf(qty, price).toFixed(2) : '';
 }
 
 $('#returnQty').addEventListener('input', updateReturnAmount);
@@ -830,7 +845,7 @@ async function submitReturn() {
     name: item.name,
     qty,
     price,
-    amount: Math.round(qty * price * 100) / 100,
+    amount: moneyOf(qty, price),
     reason: $('#returnReason').value,
     region: $('#returnRegion').value,
   });

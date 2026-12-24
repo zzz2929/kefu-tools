@@ -153,6 +153,8 @@ def main() -> int:
         amounts = [ws3.cell(row=r, column=6).value for r in range(3, 5)]
         total = ws3.cell(row=5, column=6).value
         check("金额按数量×单价", all(isinstance(a, (int, float)) for a in amounts), str(amounts))
+        check("金额第三位直接舍去（0.554×27.44=15.20 / 0.522×15.9=8.29）",
+              amounts == [15.2, 8.29], str(amounts))
         check("合计行公式", str(total).startswith("=SUM("), str(total))
         check("合并单元格保留", len(ws3.merged_cells.ranges) > 0, str([str(m) for m in ws3.merged_cells.ranges]))
         wb3.close()

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shutil
 from copy import copy
+from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,22 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
 from .config import TEMPLATE_DIR, load_config
+
+# 金额一律「直接舍去」到分，不做四舍五入（店铺口径：0.555×27.44=15.2292 → 15.22）
+CENT = Decimal("0.01")
+
+
+def money(value: Any) -> float:
+    """数量×单价的金额：截掉第三位小数，只留两位。"""
+    return float(Decimal(str(value)).quantize(CENT, rounding=ROUND_DOWN))
+
+
+def amount_of(qty: Any, price: Any) -> float:
+    """数量 × 单价，截两位不进位。"""
+    try:
+        return money(Decimal(str(qty)) * Decimal(str(price)))
+    except Exception:  # noqa: BLE001 - 数量/单价缺失或非数字时按 0 处理
+        return 0.0
 
 HEADER_KEYS = {
     "date": ("日期",),
@@ -187,7 +204,9 @@ def add_returns(items: list[dict], date: tuple[int, int], cfg: dict | None = Non
         price = it.get("price")
         amount = it.get("amount")
         if amount in (None, "") and price not in (None, ""):
-            amount = round(qty * float(price), 2)
+            amount = amount_of(qty, price)
+        elif amount not in (None, ""):
+            amount = money(amount)
         existing.append(
             {
                 "date": it.get("date") or date_label,
