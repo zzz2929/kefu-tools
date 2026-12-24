@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>客服台账 · 商超每日工作台</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261223u" />
+  <link rel="stylesheet" href="/static/style.css?v=20261224a" />
 </head>
 <body>
   <div class="app">
@@ -506,57 +506,29 @@
     </main>
   </div>
 
-  <!-- ============ 首次引导 ============ -->
+  <!-- ============ 首次引导：一条一条选路径 ============ -->
   <div class="onboard" id="onboard" hidden>
     <div class="ob-card" role="dialog" aria-modal="true" aria-labelledby="obTitle">
       <header class="ob-head">
-        <div class="eyebrow"><b>00</b> 上手</div>
-        <h1 id="obTitle">先把这几张表认下来</h1>
-        <p class="ob-sub">四个 Excel 和一个输出文件夹，选完就能开始记帐。表页名、列号这些细节不用现在管，以后在「设置」里随时能改。</p>
+        <div class="ob-eyebrow">
+          <span class="ob-step" id="obStep">01 / 05</span>
+          <span class="ob-dots" id="obDots"></span>
+        </div>
+        <h1 id="obTitle">商品档案</h1>
+        <p class="ob-sub" id="obDesc">--</p>
       </header>
 
-      <div class="ob-list">
-        <div class="ob-row" data-ob-key="products">
-          <span class="ob-idx">01</span>
-          <div class="ob-main">
-            <div class="ob-name">商品档案<span class="ob-tag">必需</span></div>
-            <div class="ob-val" id="obValProducts">未选择</div>
-          </div>
-          <button class="ghost small" data-ob-pick="products">选择文件</button>
-        </div>
-        <div class="ob-row" data-ob-key="other">
-          <span class="ob-idx">02</span>
-          <div class="ob-main">
-            <div class="ob-name">其他物品库存销量表</div>
-            <div class="ob-val" id="obValOther">未选择</div>
-          </div>
-          <button class="ghost small" data-ob-pick="other">选择文件</button>
-        </div>
-        <div class="ob-row" data-ob-key="cigarette">
-          <span class="ob-idx">03</span>
-          <div class="ob-main">
-            <div class="ob-name">香烟每日销售记录表</div>
-            <div class="ob-val" id="obValCig">未选择</div>
-          </div>
-          <button class="ghost small" data-ob-pick="cigarette">选择文件</button>
-        </div>
-        <div class="ob-row" data-ob-key="template">
-          <span class="ob-idx">04</span>
-          <div class="ob-main">
-            <div class="ob-name">退货明细模板</div>
-            <div class="ob-val" id="obValTpl">未选择</div>
-          </div>
-          <button class="ghost small" data-ob-pick="template">选择文件</button>
-        </div>
-        <div class="ob-row" data-ob-key="outdir">
-          <span class="ob-idx">05</span>
-          <div class="ob-main">
-            <div class="ob-name">退货明细输出目录</div>
-            <div class="ob-val" id="obValDir">未选择</div>
-          </div>
-          <button class="ghost small" data-ob-pick="outdir">选择文件夹</button>
-        </div>
+      <div class="ob-slot" id="obSlot">
+        <div class="ob-slot-k">这一项要的文件</div>
+        <div class="ob-slot-v" id="obVal">还没选</div>
       </div>
+
+      <div class="ob-pick" id="obPickWrap">
+        <button class="primary" id="obPick">选择文件…</button>
+        <span class="tiny" id="obPickTip">会弹出系统的文件选择框，选完自动进下一项。</span>
+      </div>
+
+      <div class="ob-sum" id="obSum" hidden></div>
 
       <div class="ob-build" id="obBuild" hidden>
         <span class="ob-build-txt">商品库还是空的（0 条），从商品档案建一次库，搜索才能用。</span>
@@ -564,10 +536,12 @@
       </div>
 
       <footer class="ob-foot">
-        <span class="tiny" id="obTip">选完点「开始使用」；也可以先跳过，表格随时能在设置里补齐。</span>
+        <span class="tiny" id="obTip">每一项都能跳过，之后在「设置 → 表格路径」里补。</span>
         <div class="ob-actions">
           <button class="link" id="obLater">稍后再说</button>
-          <button class="primary" id="obDone">开始使用</button>
+          <button class="ghost small" id="obPrev">上一步</button>
+          <button class="ghost small" id="obSkip">跳过</button>
+          <button class="primary small" id="obNext">下一步</button>
         </div>
       </footer>
     </div>
@@ -591,7 +565,7 @@
   </div>
 
   <div class="toast-wrap" id="toastWrap"></div>
-  <script src="/static/vendor/gsap.min.js?v=20261223u"></script>
-  <script src="/static/app.js?v=20261223u"></script>
+  <script src="/static/vendor/gsap.min.js?v=20261224a"></script>
+  <script src="/static/app.js?v=20261224a"></script>
 </body>
 </html>

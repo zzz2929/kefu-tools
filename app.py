@@ -63,18 +63,22 @@ def _parse_date(value: str | None) -> datetime:
 
 
 def _sheet_state(key: str, tcfg: dict, dt: datetime) -> dict:
-    path = Path(tcfg["path"])
+    raw = str(tcfg.get("path") or "").strip()
+    path = Path(raw) if raw else None
     info: dict[str, Any] = {
         "key": key,
         "label": tcfg.get("label", key),
-        "path": str(path),
-        "exists": path.exists(),
+        "path": raw,
+        "exists": bool(path and path.exists()),
         "enabled": tcfg.get("enabled", True),
         "sheet": None,
         "sheet_exists": False,
         "today": {},
         "progress": {"filled": 0, "total": 0},
     }
+    if path is None:
+        info["hint"] = "还没选这张表的文件（设置 → 表格路径）"
+        return info
     if not path.exists():
         return info
     try:
@@ -121,7 +125,12 @@ def state(date: str | None = None) -> dict:
     cfg = load_config()
     tables = [_sheet_state(k, v, dt) for k, v in cfg["tables"].items()]
     rcfg = cfg["returns"]
-    out_path = returns.resolve_output((dt.month, dt.day), rcfg)
+    out_dir = str(rcfg.get("output_dir") or "").strip()
+    try:
+        out_path = returns.resolve_output((dt.month, dt.day), rcfg) if out_dir else None
+    except Exception:  # noqa: BLE001
+        out_path = None
+    tpl = str(rcfg.get("template") or "").strip()
     regions = list(rcfg.get("regions", []) or [])
     reasons = list(rcfg.get("reasons", []) or [])
     return {
@@ -136,10 +145,11 @@ def state(date: str | None = None) -> dict:
         },
         "tables": tables,
         "returns": {
-            "path": str(out_path),
-            "exists": out_path.exists(),
-            "template": rcfg["template"],
-            "template_exists": Path(rcfg["template"]).exists(),
+            "path": str(out_path) if out_path else "",
+            "exists": bool(out_path and out_path.exists()),
+            "configured": bool(out_dir),
+            "template": tpl,
+            "template_exists": bool(tpl) and Path(tpl).exists(),
             "regions": regions,
             "reasons": reasons,
             "known_regions": database.known_regions(),
@@ -166,8 +176,12 @@ def _table_members() -> dict[str, dict[str, set[str]]]:
     for key, tcfg in cfg["tables"].items():
         bcs: set[str] = set()
         nms: set[str] = set()
+        raw = str(tcfg.get("path") or "").strip()
+        if not raw:
+            out[key] = {"barcodes": bcs, "names": nms}
+            continue
         try:
-            wb, _ = CACHE.get(tcfg["path"])
+            wb, _ = CACHE.get(raw)
             ws = resolve_sheet(wb, tcfg["sheet_pattern"], dt.month)
             if ws is not None:
                 layout = detect_layout(ws)
@@ -325,8 +339,11 @@ def table_rows(key: str, date: str | None = None) -> dict:
     tcfg = cfg["tables"].get(key)
     if not tcfg:
         return JSONResponse(status_code=404, content={"error": "未知表格"})
+    raw = str(tcfg.get("path") or "").strip()
+    if not raw:
+        return JSONResponse(status_code=400, content={"rows": [], "error": "还没选这张表的文件"})
     try:
-        wb, _ = CACHE.get(tcfg["path"])
+        wb, _ = CACHE.get(raw)
         ws = resolve_sheet(wb, tcfg["sheet_pattern"], dt.month)
         if ws is None:
             return {"rows": [], "error": f"缺少 {dt.month} 月表页"}
@@ -366,11 +383,15 @@ def _commit_sales(payload: dict, dt: datetime) -> dict:
     for key, tcfg in cfg["tables"].items():
         if not tcfg.get("enabled", True):
             continue
-        if not Path(tcfg["path"]).exists():
+        raw = str(tcfg.get("path") or "").strip()
+        if not raw:
+            errors.append(f"{tcfg.get('label', key)} 还没选择文件")
+            continue
+        if not Path(raw).exists():
             errors.append(f"{tcfg.get('label', key)} 文件不存在")
             continue
         try:
-            wb, _ = CACHE.get(tcfg["path"])
+            wb, _ = CACHE.get(raw)
             ws = resolve_sheet(wb, tcfg["sheet_pattern"], dt.month)
             if ws is None:
                 errors.append(f"{tcfg.get('label', key)} 缺少 {dt.month} 月表页")
@@ -562,9 +583,12 @@ def month_sheet(payload: dict = Body(...)) -> dict:
     tcfg = cfg["tables"].get(key)
     if not tcfg:
         return JSONResponse(status_code=404, content={"ok": False, "error": "未知表格"})
+    raw = str(tcfg.get("path") or "").strip()
+    if not raw:
+        return JSONResponse(status_code=400, content={"ok": False, "error": f"{tcfg.get('label', key)} 还没选择文件"})
     month = int(payload.get("month") or datetime.now().month)
     try:
-        res = create_month_sheet(tcfg["path"], tcfg["sheet_pattern"], month)
+        res = create_month_sheet(raw, tcfg["sheet_pattern"], month)
         return {"ok": True, **res}
     except Exception as e:  # noqa: BLE001
         return JSONResponse(status_code=400, content={"ok": False, "error": str(e)})
@@ -592,14 +616,15 @@ def pick_path(payload: dict = Body(default={})) -> dict:
 @app.post("/api/reveal")
 def reveal(payload: dict = Body(default={})) -> dict:
     kind = payload.get("kind")
-    from core.config import BACKUP_DIR
+    from core.config import BACKUP_DIR, DESKTOP
 
     if kind == "data":
         target = DATA_DIR
     elif kind == "backup":
         target = BACKUP_DIR
     elif kind == "desktop":
-        target = Path(load_config()["returns"]["output_dir"])
+        out_dir = str(load_config()["returns"].get("output_dir") or "").strip()
+        target = Path(out_dir) if out_dir else DESKTOP
     else:
         target = Path(payload.get("path") or "")
     if not str(target) or not Path(target).exists():

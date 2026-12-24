@@ -678,7 +678,8 @@ async function loadReturnList() {
     return;
   }
   const items = res.items || [];
-  $('#returnFile').textContent = `${res.exists ? '文件' : '待创建'}：${res.path.split('\\').pop()}`;
+  const fname = res.path ? res.path.split('\\').pop() : '还没选输出目录';
+  $('#returnFile').textContent = res.path ? `${res.exists ? '文件' : '待创建'}：${fname}` : fname;
   $('#returnRowCount').textContent = String(items.length);
   if (!items.length) {
     body.innerHTML = '<tr><td colspan="6" class="empty small">当天还没有退货记录</td></tr>';
@@ -1615,52 +1616,112 @@ $('#revealDesktop').addEventListener('click', () =>
 );
 
 /* ---------------- 首次引导 ---------------- */
-const OB_FIELDS = {
-  products: {
-    kind: 'file', title: '选择商品档案表格', valId: 'Products',
-    build: (p) => ({ products: { path: p } }), get: (c) => c.products.path,
+const OB_STEPS = [
+  {
+    key: 'products', kind: 'file', name: '商品档案', tag: '必需',
+    desc: '商品库只认这一张表：条码、名称、售价都从它读。选完就能按它建库，搜索框才有东西可搜。',
+    build: (p) => ({ products: { path: p } }), get: (c) => (c.products && c.products.path) || '',
   },
-  other: {
-    kind: 'file', title: '选择其他物品库存销量表', valId: 'Other',
-    build: (p) => ({ tables: { other: { path: p } } }), get: (c) => c.tables.other.path,
+  {
+    key: 'other', kind: 'file', name: '其他物品库存销量表',
+    desc: '记销售、记入库都往这张表里写，写进「今天」对应的那一列。',
+    build: (p) => ({ tables: { other: { path: p } } }), get: (c) => (c.tables && c.tables.other && c.tables.other.path) || '',
   },
-  cigarette: {
-    kind: 'file', title: '选择香烟每日销售记录表', valId: 'Cig',
-    build: (p) => ({ tables: { cigarette: { path: p } } }), get: (c) => c.tables.cigarette.path,
+  {
+    key: 'cigarette', kind: 'file', name: '香烟每日销售记录表',
+    desc: '香烟单独一张表，按月分表页，比如「12月香烟每日销售汇总表」。',
+    build: (p) => ({ tables: { cigarette: { path: p } } }), get: (c) => (c.tables && c.tables.cigarette && c.tables.cigarette.path) || '',
   },
-  template: {
-    kind: 'file', title: '选择退货明细模板', valId: 'Tpl',
-    build: (p) => ({ returns: { template: p } }), get: (c) => c.returns.template,
+  {
+    key: 'template', kind: 'file', name: '退货明细模板',
+    desc: '每天新建的退货明细照它的样式来：表头、区域行、合计行都抄。拿以前某一天的表当模板就行，比如 12.01退货明细.xlsx。',
+    build: (p) => ({ returns: { template: p } }), get: (c) => (c.returns && c.returns.template) || '',
   },
-  outdir: {
-    kind: 'dir', title: '选择退货明细输出目录', valId: 'Dir',
-    build: (p) => ({ returns: { output_dir: p } }), get: (c) => c.returns.output_dir,
+  {
+    key: 'outdir', kind: 'dir', name: '退货明细输出目录',
+    desc: '每天生成的「月.日退货明细.xlsx」存到这个文件夹，选表格所在这层目录就行。',
+    build: (p) => ({ returns: { output_dir: p } }), get: (c) => (c.returns && c.returns.output_dir) || '',
   },
-};
+];
+
+let obIndex = 0;
+let obSaving = false;
 
 function obCfg() {
   return state.data && state.data.config;
 }
 
+function obPad(n) {
+  return String(n).padStart(2, '0');
+}
+
 function renderOnboard() {
   const cfg = obCfg();
   if (!cfg) return;
-  Object.entries(OB_FIELDS).forEach(([key, spec]) => {
-    const val = spec.get(cfg) || '';
-    const el = $(`#obVal${spec.valId}`);
-    const row = $(`.ob-row[data-ob-key="${key}"]`);
-    if (el) {
-      el.textContent = val || '未选择';
-      el.title = val || '';
-    }
-    if (row) row.classList.toggle('done', !!val);
-  });
+  const total = OB_STEPS.length;
+  const finish = obIndex >= total;
+  const cur = finish ? null : OB_STEPS[obIndex];
+
+  $('#obDots').innerHTML = OB_STEPS.map((s, i) => {
+    const cls = i < obIndex ? 'done' : (i === obIndex ? 'cur' : '');
+    return `<i class="ob-dot ${cls}" title="${escapeHtml(s.name)}"></i>`;
+  }).join('');
+  $('#obStep').textContent = finish ? '收尾' : `${obPad(obIndex + 1)} / ${obPad(total)}`;
+
+  if (finish) {
+    $('#obTitle').textContent = '这几张表认下来了';
+    $('#obDesc').textContent = '下面是现在记着的路径。哪一项选错了，点那一行就能改；也可以直接开始使用，以后在「设置 → 表格路径」里改。';
+    $('#obSlot').hidden = true;
+    $('#obPickWrap').hidden = true;
+    $('#obSum').hidden = false;
+    $('#obSum').innerHTML = OB_STEPS.map((s, i) => {
+      const p = s.get(cfg) || '';
+      return `<button class="ob-sum-row${p ? ' done' : ''}" data-ob-jump="${i}">
+        <span class="ob-sum-k">${escapeHtml(s.name)}</span>
+        <span class="ob-sum-v">${escapeHtml(p || '未选择')}</span>
+      </button>`;
+    }).join('');
+    $('#obPrev').hidden = false;
+    $('#obSkip').hidden = true;
+    $('#obNext').textContent = '开始使用';
+    $('#obTip').textContent = '开始使用后会接着走一遍「使用指引」，五个页面各干什么一目了然。';
+  } else {
+    const val = cur.get(cfg) || '';
+    $('#obTitle').innerHTML = `${escapeHtml(cur.name)}${cur.tag ? `<span class="ob-tag">${cur.tag}</span>` : ''}`;
+    $('#obDesc').textContent = cur.desc;
+    $('#obSlot').hidden = false;
+    $('#obPickWrap').hidden = false;
+    $('#obSum').hidden = true;
+    $('#obVal').textContent = val || '还没选，点下面的按钮挑一个';
+    $('#obVal').classList.toggle('empty', !val);
+    $('#obVal').title = val || '';
+    const isDir = cur.kind === 'dir';
+    $('#obPick').textContent = isDir ? (val ? '换一个文件夹…' : '选择文件夹…') : (val ? '换一个文件…' : '选择文件…');
+    $('#obPickTip').textContent = isDir
+      ? '会弹出系统的文件夹选择框，选完自动进下一项。'
+      : '会弹出系统的文件选择框，选完自动进下一项。';
+    $('#obPrev').hidden = obIndex === 0;
+    $('#obSkip').hidden = false;
+    $('#obNext').textContent = '下一步';
+    $('#obTip').textContent = obIndex === 0
+      ? '商品档案是必需项；其余四项可以跳过，之后在「设置 → 表格路径」里补。'
+      : '这一项没准备好也可以先跳过，随时能在设置里补。';
+  }
+
   const count = (state.data && state.data.products && state.data.products.count) || 0;
   const chosen = !!(cfg.products && cfg.products.path);
-  $('#obBuild').hidden = !(chosen && count === 0);
+  $('#obBuild').hidden = !(finish && chosen && count === 0);
+}
+
+function gotoOb(i) {
+  obIndex = Math.max(0, Math.min(OB_STEPS.length, i));
+  renderOnboard();
 }
 
 function openOnboard() {
+  const cfg = obCfg() || {};
+  const firstUnset = OB_STEPS.findIndex((s) => !(s.get(cfg) || ''));
+  obIndex = firstUnset < 0 ? OB_STEPS.length : firstUnset;
   renderOnboard();
   $('#onboard').hidden = false;
   document.body.classList.add('ob-open');
@@ -1668,7 +1729,7 @@ function openOnboard() {
     G.fromTo('.ob-card', { y: 14, opacity: 0 }, { y: 0, opacity: 1, duration: .32, ease: 'power2.out', clearProps: 'transform,opacity' });
     setTimeout(() => G.set('.ob-card', { clearProps: 'transform,opacity' }), 900);
   }
-  $('#obDone').focus();
+  $('#obPick').focus();
 }
 
 async function closeOnboard(withTour) {
@@ -1688,31 +1749,61 @@ function maybeOnboard() {
   return true;
 }
 
-$$('[data-ob-pick]').forEach((btn) => btn.addEventListener('click', async () => {
-  const key = btn.dataset.obPick;
-  const spec = OB_FIELDS[key];
-  if (!spec) return;
+$('#obPick').addEventListener('click', async () => {
+  const cur = OB_STEPS[obIndex];
+  if (!cur || obSaving) return;
+  const btn = $('#obPick');
+  const label = btn.textContent;
+  obSaving = true;
   btn.disabled = true;
+  btn.textContent = '等你选…';
   try {
-    const res = await api('/api/pick', { method: 'POST', body: JSON.stringify({ kind: spec.kind, title: spec.title }) });
+    const cfg = obCfg() || {};
+    const res = await api('/api/pick', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: cur.kind,
+        title: cur.kind === 'dir' ? '选择退货明细输出目录' : `选择${cur.name}`,
+        start: cur.get(cfg) || '',
+      }),
+    });
     if (!res || res.error) {
       toast('没能打开选择框', 'err', (res && res.error) || '');
       return;
     }
     if (res.cancelled || !res.path) return;
-    const saved = await api('/api/config', { method: 'POST', body: JSON.stringify(spec.build(res.path)) });
+    const saved = await api('/api/config', { method: 'POST', body: JSON.stringify(cur.build(res.path)) });
     if (!saved || saved.error) {
       toast('路径没存上', 'err', (saved && saved.error) || '');
       return;
     }
     if (state.data) state.data.config = saved;
-    renderOnboard();
     fillSettings();
-    toast('已记下', '', spec.get(saved));
+    toast(`已记下：${cur.name}`, 'ok', res.path);
+    gotoOb(obIndex + 1);
   } finally {
+    obSaving = false;
     btn.disabled = false;
+    btn.textContent = label;
   }
-}));
+});
+
+$('#obNext').addEventListener('click', () => {
+  if (obIndex >= OB_STEPS.length) {
+    closeOnboard(true);
+    return;
+  }
+  gotoOb(obIndex + 1);
+});
+
+$('#obPrev').addEventListener('click', () => gotoOb(obIndex - 1));
+$('#obSkip').addEventListener('click', () => gotoOb(obIndex + 1));
+
+$('#obSum').addEventListener('click', (e) => {
+  const row = e.target.closest('[data-ob-jump]');
+  if (!row) return;
+  gotoOb(parseInt(row.dataset.obJump, 10) || 0);
+});
 
 $('#obBuildBtn').addEventListener('click', async () => {
   const btn = $('#obBuildBtn');
@@ -1733,9 +1824,16 @@ $('#obBuildBtn').addEventListener('click', async () => {
   }
 });
 
-$('#obDone').addEventListener('click', () => closeOnboard(true));
 $('#obLater').addEventListener('click', () => closeOnboard(false));
 $('#openOnboard').addEventListener('click', () => openOnboard());
+
+// 键盘：←/→ 翻项，Esc 关掉
+document.addEventListener('keydown', (e) => {
+  if ($('#onboard').hidden) return;
+  if (e.key === 'ArrowRight') { e.preventDefault(); gotoOb(obIndex + 1); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); gotoOb(obIndex - 1); }
+  else if (e.key === 'Escape') { e.preventDefault(); closeOnboard(false); }
+});
 
 /* ---------------- 使用指引（逐页走流程） ---------------- */
 const TOUR_STEPS = [

@@ -84,12 +84,18 @@ def resolve_output(date: tuple[int, int] | str, cfg: dict | None = None) -> Path
     else:
         mm, dd = f"{date[0]:02d}", f"{date[1]:02d}"
     name = cfg["filename"].format(mm=mm, dd=dd, yyyy="", yyyy_mm="")
-    return Path(cfg["output_dir"]) / name
+    out_dir = str(cfg.get("output_dir") or "").strip()
+    if not out_dir:
+        raise FileNotFoundError("还没选退货明细输出目录，先在引导或「设置 → 退货明细输出目录」里选一下")
+    return Path(out_dir) / name
 
 
 def read_returns(date: tuple[int, int] | str, cfg: dict | None = None) -> dict:
     """读取当天退货明细表里已有的明细行（用于界面核对）。"""
     cfg = cfg or load_config()["returns"]
+    if not str(cfg.get("output_dir") or "").strip():
+        info: dict[str, Any] = {"path": "", "exists": False, "items": [], "header_row": None, "configured": False}
+        return info
     out_path = resolve_output(date, cfg)
     info: dict[str, Any] = {"path": str(out_path), "exists": out_path.exists(), "items": [], "header_row": None}
     if not out_path.exists():
@@ -132,11 +138,13 @@ def add_returns(items: list[dict], date: tuple[int, int], cfg: dict | None = Non
     date_label = f"{mm:02d}.{dd:02d}"
     out_path = resolve_output(date, cfg)
 
-    template = Path(cfg["template"])
-    if not template.exists():
+    template = Path(str(cfg.get("template") or "").strip() or ".")
+    if not template.is_file():
         alt = sorted(TEMPLATE_DIR.glob("*.xlsx"))
         if not alt:
-            raise FileNotFoundError(f"退货明细模板不存在：{template}")
+            raise FileNotFoundError(
+                "退货明细模板不存在：还没选模板，先在引导或「设置 → 退货明细模板」里选一张 12.01退货明细.xlsx 这样的表"
+            )
         template = alt[0]
 
     created = False

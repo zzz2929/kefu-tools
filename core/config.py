@@ -17,9 +17,11 @@ DB_PATH = DATA_DIR / "kefu.db"
 
 DESKTOP = Path(os.path.expanduser("~")) / "Desktop"
 
+# 表格路径一律留空：由首次引导 / 设置里让用户当场选。
+# 写死任何默认文件名，新装的人会以为「已经选好了」，跑到一半才发现表不对。
 DEFAULT_CONFIG: dict[str, Any] = {
     "products": {
-        "path": str(DESKTOP / "商品档案_1_2135161381701705823.xlsx"),
+        "path": "",
         "sheet": "商品档案",
         "header_row": 2,
         "barcode_col": "B",
@@ -30,22 +32,22 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "tables": {
         "other": {
             "label": "其他物品库存销量表",
-            "path": str(DESKTOP / "其他物品9月-12月库存销量表.xlsx"),
+            "path": "",
             "sheet_pattern": "{month}月",
             "qty_sign": -1,
             "enabled": True,
         },
         "cigarette": {
             "label": "香烟每日销售记录表",
-            "path": str(DESKTOP / "2026年8月-12月香烟每日销售记录表.xlsx"),
+            "path": "",
             "sheet_pattern": "{month}月香烟每日销售汇总表",
             "qty_sign": -1,
             "enabled": True,
         },
     },
     "returns": {
-        "template": str(DESKTOP / "12.01退货明细.xlsx"),
-        "output_dir": str(DESKTOP),
+        "template": "",
+        "output_dir": "",
         "filename": "{mm}.{dd}退货明细.xlsx",
         "regions": ["食品区", "百货区", "烟酒区", "生鲜区", "其他"],
         "reasons": ["调换", "多扫", "称错", "退货", "破损", "其他"],

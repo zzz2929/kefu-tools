@@ -58,8 +58,11 @@ def norm_barcode(value: Any) -> str:
 
 def import_products(path: str | Path | None = None) -> dict[str, Any]:
     cfg = load_config()["products"]
-    src = Path(path or cfg["path"])
-    if not src.exists():
+    raw = str(path or cfg.get("path") or "").strip()
+    if not raw:
+        raise FileNotFoundError("还没选商品档案表格，先在引导或「设置 → 表格路径」里选一下")
+    src = Path(raw)
+    if not src.is_file():
         raise FileNotFoundError(f"商品档案不存在：{src}")
 
     wb = load_workbook(src, data_only=True, read_only=True)
