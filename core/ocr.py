@@ -14,11 +14,20 @@ UNIT_WORDS = ("单价", "小计", "金额", "合计", "数量")
 
 _engine = None
 
+OCR_MISSING_MSG = (
+    "没有可用的 OCR 组件（rapidocr-onnxruntime / onnxruntime）。"
+    "其它功能不受影响；要识别图片，请用 Python 3.10–3.12 建环境后重新运行 start.bat，"
+    "或执行  pip install -r requirements-ocr.txt"
+)
+
 
 def get_engine():
     global _engine
     if _engine is None:
-        from rapidocr_onnxruntime import RapidOCR
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(OCR_MISSING_MSG) from exc
 
         _engine = RapidOCR()
     return _engine

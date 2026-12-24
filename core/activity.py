@@ -16,8 +16,21 @@ import re
 from pathlib import Path
 from typing import Any
 
-import cv2
-import numpy as np
+try:  # 海报识别依赖 opencv / numpy，缺了也不该拖垮整个应用
+    import cv2
+    import numpy as np
+
+    HAVE_CV = True
+except Exception:  # noqa: BLE001
+    cv2 = None
+    np = None
+    HAVE_CV = False
+
+OCR_MISSING_MSG = (
+    "没有可用的 OCR 组件（rapidocr-onnxruntime / onnxruntime）。"
+    "其它功能不受影响；要识别海报，请用 Python 3.10–3.12 建环境后重新运行 start.bat，"
+    "或在设置里把 KEFU_PYTHON 指向 python3.12。"
+)
 
 NUM_ONLY = re.compile(r"^[0-9.]+$")
 MONEY_STRICT = re.compile(r"^\d{1,3}\.\d{2}$")
@@ -54,7 +67,10 @@ def get_engine():
     """大图检测：det_limit_side_len 放大后小字与价格更完整。"""
     global _engine
     if _engine is None:
-        from rapidocr_onnxruntime import RapidOCR
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(OCR_MISSING_MSG) from exc
 
         _engine = RapidOCR(
             det_model_path="",
@@ -448,6 +464,11 @@ def _fallback_items(boxes: list[dict]) -> list[dict]:
 
 # ---------------------------------------------------------------- 主入口
 def recognize_activity(image_path: str | Path) -> dict:
+    if not HAVE_CV:
+        raise RuntimeError(
+            "缺少 opencv / numpy，海报识别用不了（其它页面不受影响）。"
+            "重新运行 start.bat 会尝试补装；或手动执行  pip install -r requirements-ocr.txt"
+        )
     img = _read_image(image_path)
     boxes = _ocr_boxes(img)
     lines = _cluster_lines(boxes)
