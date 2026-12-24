@@ -1,0 +1,1937 @@
+/* 商超客服每日工作台 —— 前端逻辑（每日销售 / 每日退货 / 每日活动） */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+const state = {
+  view: 'sales',
+  date: todayStr(),
+  salesTab: 'other',
+  salesMode: 'sale',
+  setTab: 'paths',
+  data: null,
+  results: [],
+  extra: [],
+  activeIndex: -1,
+  selected: null,
+  selectedExtra: false,
+  session: [],
+  draftSales: [],
+  draftReturns: [],
+  rResults: [],
+  rExtra: [],
+  rActive: -1,
+  rSelected: null,
+  actItems: [],
+  actTemplate: '{name}{price}{unit}！',
+  actRaw: [],
+  tablePick: null,
+  lists: { reasons: [], regions: [] },
+};
+
+function todayStr() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
+    ...opts,
+  });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch (e) {
+    data = { ok: false, error: '服务返回异常' };
+  }
+  if (!res.ok && data && !data.error) data.error = `HTTP ${res.status}`;
+  return data;
+}
+
+/* ---------------- 动效（GSAP，本地 vendor；无 GSAP 时自动退化为静态） ---------------- */
+let G = window.gsap || null;
+const motion = { on: true };
+
+function setupMotion() {
+  if (!G || motion.ready) return;
+  const mm = G.matchMedia();
+  mm.add(
+    {
+      animate: '(prefers-reduced-motion: no-preference)',
+      still: '(prefers-reduced-motion: reduce)',
+    },
+    (ctx) => {
+      motion.on = !!ctx.conditions.animate;
+    }
+  );
+  motion.ready = true;
+}
+
+setupMotion();
+
+/* 个别内嵌浏览器不会执行外链 <script>，这里兜底：抓本地文件后执行一次 */
+async function ensureGsap() {
+  if (G) return G;
+  try {
+    const res = await fetch('/static/vendor/gsap.min.js', { signal: AbortSignal.timeout(6000) });
+    if (res.ok) {
+      const code = await res.text();
+      (0, eval)(code);
+    }
+  } catch (e) {
+    /* 离线或读取失败：静默退化为无动效 */
+  }
+  G = window.gsap || null;
+  setupMotion();
+  return G;
+}
+
+function canAnimate() {
+  return !!G && motion.on;
+}
+
+function toast(message, kind = '', sub = '') {
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`;
+  el.innerHTML = `<div>${escapeHtml(message)}</div>${sub ? `<small>${escapeHtml(sub)}</small>` : ''}`;
+  $('#toastWrap').appendChild(el);
+  if (canAnimate()) {
+    G.from(el, { opacity: 0, y: 10, x: 14, duration: 0.24, ease: 'power2.out' });
+  }
+  setTimeout(() => {
+    if (canAnimate()) {
+      G.to(el, { opacity: 0, x: 12, duration: 0.2, ease: 'power1.in', onComplete: () => el.remove() });
+    } else {
+      el.remove();
+    }
+  }, 2600);
+}
+
+/* 视图入场：抬头 + 各板块略微错开浮起 */
+function animateView(viewEl) {
+  if (!viewEl || !canAnimate()) return;
+  const blocks = [
+    ...viewEl.querySelectorAll(
+      ':scope > .view-head, :scope > .tabs, :scope > .panel, :scope > .grid-entry > *, :scope > .grid-ocr > *, :scope > .grid-settings > *'
+    ),
+  ];
+  if (!blocks.length) return;
+  G.fromTo(
+    blocks,
+    { opacity: 0, y: 12 },
+    { opacity: 1, y: 0, duration: 0.36, ease: 'power2.out', stagger: 0.045, clearProps: 'transform,opacity' }
+  );
+  /* 窗口在后台时 rAF 被暂停，动效会卡在起始的透明态；用定时器兜底直接落地 */
+  setTimeout(() => G.set(blocks, { clearProps: 'transform,opacity' }), 900);
+}
+
+/* 列表行依次浮现（搜索结果、录入记录等） */
+function animateRows(container, selector) {
+  if (!container || !canAnimate()) return;
+  const rows = container.querySelectorAll(selector);
+  if (!rows.length || rows.length > 60) return;
+  G.fromTo(
+    rows,
+    { opacity: 0, x: -7 },
+    { opacity: 1, x: 0, duration: 0.22, ease: 'power1.out', stagger: 0.022, clearProps: 'transform,opacity' }
+  );
+  setTimeout(() => G.set(rows, { clearProps: 'transform,opacity' }), 900);
+}
+
+/* 左栏红色标记条跟着当前页走 */
+function placeNavInd(animate = true) {
+  const ind = $('#navInd');
+  const active = $('.nav-item.active');
+  if (!ind || !active) return;
+  const y = active.offsetTop + active.offsetHeight / 2 - ind.offsetHeight / 2;
+  if (animate && canAnimate()) {
+    G.to(ind, { y, duration: 0.3, ease: 'power3.out' });
+  } else {
+    ind.style.transform = `translateY(${y}px)`;
+  }
+}
+
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function copyText(text) {
+  if (!text) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch (err) {
+      ok = false;
+    }
+    ta.remove();
+    return ok;
+  }
+}
+
+function formatMoney(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n.toFixed(2).replace(/\.00$/, '') : String(v);
+}
+
+/* ---------------- 视图切换 ---------------- */
+function switchView(name) {
+  state.view = name;
+  $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+  $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${name}`));
+  placeNavInd(true);
+  animateView($(`#view-${name}`));
+  if (name === 'sales') setTimeout(() => $('#salesSearch').focus(), 60);
+  if (name === 'returns') {
+    loadReturnList();
+    setTimeout(() => $('#returnSearch').focus(), 60);
+  }
+  if (name === 'activity') setTimeout(() => ($('#activityTemplate').value = state.actTemplate), 30);
+  if (name === 'products') loadSheetRows();
+  if (name === 'settings') {
+    fillSettings();
+    switchSetTab(state.setTab || 'paths');
+  }
+}
+
+$$('.nav-item').forEach((btn) => btn.addEventListener('click', () => switchView(btn.dataset.view)));
+
+/* ---------------- 设置分组 tab ---------------- */
+function switchSetTab(name) {
+  state.setTab = name;
+  $$('.set-tabs .tab').forEach((b) => b.classList.toggle('active', b.dataset.setTab === name));
+  $$('[data-set-pane]').forEach((p) => {
+    p.hidden = p.dataset.setPane !== name;
+  });
+  if (name === 'ocr') loadOcrMemory();
+}
+
+$$('.set-tabs .tab').forEach((b) => b.addEventListener('click', () => switchSetTab(b.dataset.setTab)));
+
+/* ---------------- 状态加载 ---------------- */
+async function loadState() {
+  const data = await api(`/api/state?date=${state.date}`);
+  state.data = data;
+  if (!data || data.error) {
+    toast('读取状态失败', 'err', data && data.error);
+    return;
+  }
+  $('#sideDate').textContent = `${data.month}.${String(data.day).padStart(2, '0')}`;
+  $('#sideWeek').textContent = `${data.today} ${data.weekday}`;
+  $('#productCount').textContent = `${data.products.count} 条`;
+  state.actTemplate = (data.activity && data.activity.template) || state.actTemplate;
+  $('#activityTemplate').value = state.actTemplate;
+  if (!state.salesTab || !tableByKey(state.salesTab)) {
+    const first = (data.tables || []).find((t) => t.enabled);
+    if (first) state.salesTab = first.key;
+  }
+  renderStatus();
+  buildSalesTabs();
+  renderReturnSelects();
+  renderListEditors();
+  renderSalesTarget();
+  if (state.view === 'settings') fillSettings();
+}
+
+function tableByKey(key) {
+  return (state.data?.tables || []).find((t) => t.key === key);
+}
+
+function shortLabel(key) {
+  const t = tableByKey(key);
+  if (!t) return key;
+  return t.label.replace('库存销量表', '').replace('每日销售记录表', '').replace('表', '') || t.label;
+}
+
+function renderStatus() {
+  const box = $('#statusCards');
+  if (!state.data) return;
+  const cards = [];
+  for (const t of state.data.tables) {
+    if (!t.enabled) continue;
+    const ok = t.sheet_exists;
+    const p = t.progress || { filled: 0, total: 0 };
+    const pct = p.total ? Math.round((p.filled / p.total) * 100) : 0;
+    const colInfo = t.today?.sales ? `${t.today.sales.header}` : '今日列缺失';
+    cards.push(`
+      <div class="status-card ${ok ? '' : 'warn'}">
+        <div class="sc-top">
+          <span class="sc-title">${escapeHtml(shortLabel(t.key))}</span>
+          <span class="sc-num">${p.filled}/${p.total}</span>
+        </div>
+        <div class="sc-sub">
+          <span>表页 ${escapeHtml(t.sheet || '缺失')}</span>
+          <span>·</span>
+          <span>${escapeHtml(colInfo)}</span>
+        </div>
+        <div class="bar"><i style="width:${pct}%"></i></div>
+        ${ok ? '' : `<div class="sc-sub">${escapeHtml(t.hint || t.error || '未就绪')}</div>`}
+      </div>`);
+  }
+  const r = state.data.returns;
+  cards.push(`
+    <div class="status-card">
+      <div class="sc-top">
+        <span class="sc-title">退货明细</span>
+        <span class="sc-num">${r.exists ? '已建表' : '待创建'}</span>
+      </div>
+      <div class="sc-sub"><span>${escapeHtml(r.path.split('\\').pop())}</span></div>
+    </div>`);
+  box.innerHTML = cards.join('');
+  if (canAnimate()) {
+    G.fromTo(
+      $$('.bar > i', box),
+      { scaleX: 0 },
+      { scaleX: 1, transformOrigin: 'left center', duration: 0.6, ease: 'power2.out', stagger: 0.07, clearProps: 'transform' }
+    );
+  }
+}
+
+/* ---------------- 每日销售：表格 tab ---------------- */
+function buildSalesTabs() {
+  const box = $('#salesTabs');
+  if (!state.data) return;
+  const tables = (state.data.tables || []).filter((t) => t.enabled);
+  box.innerHTML = tables
+    .map(
+      (t) => `<button class="tab ${state.salesTab === t.key ? 'active' : ''}" data-key="${t.key}">
+        ${escapeHtml(shortLabel(t.key))}
+        <span class="tab-sub">${t.sheet_exists ? '' : '缺表页'}</span>
+      </button>`
+    )
+    .join('');
+  $$('.tab', box).forEach((b) =>
+    b.addEventListener('click', () => {
+      if (state.salesTab === b.dataset.key) return;
+      state.salesTab = b.dataset.key;
+      resetSalesComposer();
+      buildSalesTabs();
+      renderSalesTarget();
+      $('#salesSearch').value = '';
+      state.results = [];
+      state.extra = [];
+      renderSalesResults();
+      $('#salesSearch').focus();
+    })
+  );
+}
+
+function renderSalesTarget() {
+  const t = tableByKey(state.salesTab);
+  if (!t) return;
+  const modeLabel = state.salesMode === 'stock' ? '记入库' : '记销售';
+  const text = `${shortLabel(state.salesTab)} · ${modeLabel}`;
+  $('#salesTarget').value = text;
+  $('#salesTarget').title = `${t.label} · ${modeLabel}`;
+  if (state.selected) {
+    const inTable = (state.selected.in_tables || []).includes(state.salesTab);
+    $('#salesAppend').hidden = inTable;
+  }
+}
+
+/* ---------------- 每日销售：搜索 ---------------- */
+let salesTimer = null;
+$('#salesSearch').addEventListener('input', (e) => {
+  clearTimeout(salesTimer);
+  const q = e.target.value.trim();
+  if (!q) {
+    state.results = [];
+    state.extra = [];
+    renderSalesResults();
+    return;
+  }
+  salesTimer = setTimeout(() => doSalesSearch(q), 120);
+});
+
+async function doSalesSearch(q) {
+  const res = await api(`/api/products?q=${encodeURIComponent(q)}&limit=25&table=${encodeURIComponent(state.salesTab)}`);
+  if (!res || (!res.items && !res.extra)) return;
+  state.results = res.items || [];
+  state.extra = res.extra || [];
+  state.activeIndex = state.results.length ? 0 : -1;
+  renderSalesResults();
+}
+
+function renderSalesResults() {
+  const box = $('#salesResults');
+  const q = $('#salesSearch').value.trim();
+  if (!q) {
+    box.innerHTML = '<div class="empty">输入关键词开始查找商品</div>';
+    return;
+  }
+  if (!state.results.length && !state.extra.length) {
+    box.innerHTML = `<div class="empty">本表和商品档案里都没有匹配的商品</div>`;
+    return;
+  }
+  const rowHtml = (it, i, isExtra) => {
+    const tables = (it.in_tables || []).map((k) => `<span class="badge ok">${escapeHtml(shortLabel(k))}</span>`).join('');
+    return `
+      <div class="result-item ${!isExtra && i === state.activeIndex ? 'active' : ''}" data-index="${i}" data-extra="${isExtra ? 1 : 0}">
+        <div>
+          <div class="result-name">${escapeHtml(it.name)}</div>
+          <div class="result-sub">
+            <span>${escapeHtml(it.barcode || '无条码')}</span>
+            ${tables}
+            ${isExtra ? '<span class="badge warn">不在本表</span>' : ''}
+          </div>
+        </div>
+        <div class="result-price">${it.price == null ? '' : formatMoney(it.price)}</div>
+      </div>`;
+  };
+  let html = state.results.map((it, i) => rowHtml(it, i, false)).join('');
+  if (state.extra.length) {
+    html += `<div class="list-sep">不在本表的匹配商品 · 选中后可追加到表尾</div>`;
+    html += state.extra.map((it, i) => rowHtml(it, i, true)).join('');
+  }
+  box.innerHTML = html;
+  $$('.result-item', box).forEach((el) =>
+    el.addEventListener('click', () => {
+      const isExtra = el.dataset.extra === '1';
+      chooseSalesProduct(Number(el.dataset.index), isExtra);
+    })
+  );
+  animateRows(box, '.result-item');
+}
+
+function moveSalesActive(delta) {
+  if (!state.results.length) return;
+  state.activeIndex = (state.activeIndex + delta + state.results.length) % state.results.length;
+  renderSalesResults();
+  const el = $(`.result-item[data-index="${state.activeIndex}"][data-extra="0"]`);
+  if (el) el.scrollIntoView({ block: 'nearest' });
+}
+
+$('#salesSearch').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    moveSalesActive(1);
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    moveSalesActive(-1);
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    if (state.activeIndex >= 0) chooseSalesProduct(state.activeIndex, false);
+  } else if (e.key === 'Escape') {
+    $('#salesSearch').value = '';
+    state.results = [];
+    state.extra = [];
+    renderSalesResults();
+  }
+});
+
+function chooseSalesProduct(index, isExtra) {
+  const item = isExtra ? state.extra[index] : state.results[index];
+  if (!item) return;
+  state.selected = item;
+  state.selectedExtra = !!isExtra;
+  $('#salesName').textContent = item.name;
+  const tables = (item.in_tables || []).map((k) => shortLabel(k)).join(' / ') || '两张表内都没有';
+  $('#salesMeta').textContent = `条码 ${item.barcode || '—'} · 零售价 ${item.price == null ? '—' : formatMoney(item.price)} · 所属 ${tables}`;
+  $('#salesQty').value = '';
+  $('#salesComposer').hidden = false;
+  $('#salesAppend').hidden = (item.in_tables || []).includes(state.salesTab);
+  renderSalesTarget();
+  setTimeout(() => $('#salesQty').focus(), 30);
+}
+
+$('#salesQty').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    submitSales(false);
+  }
+});
+$('#salesCancel').addEventListener('click', resetSalesComposer);
+
+function resetSalesComposer() {
+  $('#salesComposer').hidden = true;
+  state.selected = null;
+  state.selectedExtra = false;
+  $('#salesAppend').hidden = true;
+}
+
+$$('#salesMode .seg').forEach((b) =>
+  b.addEventListener('click', () => {
+    state.salesMode = b.dataset.mode;
+    $$('#salesMode .seg').forEach((x) => x.classList.toggle('active', x === b));
+    renderSalesTarget();
+  })
+);
+
+$('#salesSubmit').addEventListener('click', () => submitSales(false));
+$('#salesAppend').addEventListener('click', () => submitSales(true));
+
+async function submitSales(allowAppend) {
+  const item = state.selected;
+  if (!item) return;
+  const qtyRaw = $('#salesQty').value;
+  const qty = parseFloat(qtyRaw);
+  if (!qtyRaw || !Number.isFinite(qty) || qty === 0) {
+    toast('请填写数量', 'err');
+    $('#salesQty').focus();
+    return;
+  }
+  if (!tableByKey(state.salesTab)?.sheet_exists && !allowAppend) {
+    toast('当前表格缺少本月表页', 'err', '可先到「设置」复制上月表页生成');
+    return;
+  }
+
+  const row = {
+    barcode: item.barcode,
+    name: item.name,
+    qty,
+    table: state.salesTab,
+    mode: state.salesMode,
+    allowAppend: !!allowAppend,
+    err: '',
+  };
+  const same = state.draftSales.find(
+    (d) => !d.err && d.table === row.table && d.mode === row.mode && d.allowAppend === row.allowAppend && d.barcode === row.barcode && d.name === row.name
+  );
+  if (same) {
+    same.qty = Math.round((same.qty + qty) * 1000) / 1000;
+    toast('待导出里已有这条，数量已合并', '', `${same.name} → ${same.qty}`);
+  } else {
+    state.draftSales.push(row);
+    toast(`已加入待导出（${state.draftSales.length} 条）`, 'ok', '核对完点「写入表格」');
+  }
+  renderDraftSales();
+  resetSalesComposer();
+  $('#salesQty').value = '';
+  $('#salesSearch').focus();
+}
+
+/* ---------------- 待导出：每日销售 ---------------- */
+function draftKey(d) {
+  return `${d.table}|${d.mode}|${d.allowAppend ? 1 : 0}`;
+}
+
+function renderDraftSales() {
+  const box = $('#salesDraftBox');
+  const list = $('#salesDraftList');
+  $('#salesDraftCount').textContent = state.draftSales.length;
+  box.hidden = state.draftSales.length === 0;
+  if (!state.draftSales.length) {
+    list.innerHTML = '';
+    return;
+  }
+  list.innerHTML = state.draftSales
+    .map(
+      (d, i) => `
+      <div class="draft-item ${d.err ? 'err' : ''}">
+        <div>
+          <div class="di-name">${escapeHtml(d.name)}</div>
+          <div class="di-sub">${escapeHtml(shortLabel(d.table))} · ${d.mode === 'stock' ? '记入库' : '记销售'}${d.allowAppend ? ' · 追加表尾' : ''}${d.err ? ' · ' + escapeHtml(d.err) : ''}</div>
+        </div>
+        <div class="di-qty">${d.qty}</div>
+        <button class="di-x" data-draft-del="${i}" title="从待导出里删掉">×</button>
+      </div>`
+    )
+    .join('');
+  $$('[data-draft-del]', list).forEach((btn) =>
+    btn.addEventListener('click', () => {
+      state.draftSales.splice(Number(btn.dataset.draftDel), 1);
+      renderDraftSales();
+    })
+  );
+  animateRows(list, '.draft-item');
+}
+
+async function commitDraftSales() {
+  if (!state.draftSales.length) return;
+  const btn = $('#salesDraftCommit');
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '写入中…';
+  const groups = new Map();
+  state.draftSales.forEach((d) => {
+    const k = draftKey(d);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(d);
+  });
+  const pending = [];
+  const problems = [];
+  let okCount = 0;
+  for (const arr of groups.values()) {
+    const first = arr[0];
+    const payload = {
+      mode: first.mode,
+      date: state.date,
+      targets: [first.table],
+      allow_append: first.allowAppend,
+      append_table: first.allowAppend ? first.table : null,
+      items: arr.map((d) => ({ barcode: d.barcode, name: d.name, qty: d.qty })),
+    };
+    const res = await api('/api/entry', { method: 'POST', body: JSON.stringify(payload) });
+    if (!res) {
+      problems.push('写入失败：无响应');
+      pending.push(...arr);
+      continue;
+    }
+    const oks = (res.results || []).filter((r) => r.ok);
+    const fails = (res.results || []).filter((r) => !r.ok);
+    for (const r of oks) {
+      okCount += 1;
+      const t = tableByKey(r.table);
+      state.session.unshift({
+        ok: true,
+        name: r.name,
+        qty: r.qty,
+        label: r.table_label || (t && t.label) || r.table,
+        detail: `${r.sheet} · ${r.header} · ${r.match || ''}`,
+        undo: r.row && r.col && t ? { path: t.path, sheet: r.sheet, row: r.row, col: r.col, before: r.before } : null,
+      });
+    }
+    for (const f of fails) {
+      const src = arr.find((d) => d.name === f.name) || arr[0];
+      pending.push({ ...src, err: f.error || '写入失败' });
+      problems.push(`${f.name}：${f.error || '写入失败'}`);
+    }
+    if (res.errors && res.errors.length) problems.push(...res.errors);
+  }
+  btn.disabled = false;
+  btn.textContent = label;
+  state.draftSales = pending;
+  renderDraftSales();
+  renderSession();
+  if (okCount) toast(`已写入 ${okCount} 处`, 'ok', pending.length ? `还有 ${pending.length} 条没写进去` : '待导出已清空');
+  if (problems.length) toast(problems[0], 'err', problems.length > 1 ? `共 ${problems.length} 条问题` : '');
+  await loadState();
+}
+
+function renderSession() {
+  $('#sessionCount').textContent = state.session.length;
+  const box = $('#sessionList');
+  if (!state.session.length) {
+    box.innerHTML = '<div class="empty small">还没有录入记录</div>';
+    return;
+  }
+  box.innerHTML = state.session
+    .map(
+      (s, i) => `
+      <div class="session-item ${s.ok ? '' : 'fail'}">
+        <div>
+          <div class="si-name">${escapeHtml(s.name)} <span class="pill">${s.ok ? '+' : ''}${s.qty}</span></div>
+          <div class="si-sub">${escapeHtml(s.label)} · ${escapeHtml(s.detail || '')}</div>
+        </div>
+        ${s.undo ? `<button class="ghost small" data-undo="${i}">撤销</button>` : '<span class="tiny">—</span>'}
+      </div>`
+    )
+    .join('');
+  animateRows(box, '.session-item');
+  $$('[data-undo]', box).forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      const idx = Number(btn.dataset.undo);
+      const rec = state.session[idx];
+      if (!rec?.undo) return;
+      btn.disabled = true;
+      const res = await api('/api/undo', { method: 'POST', body: JSON.stringify({ ops: [rec.undo] }) });
+      if (res?.ok) {
+        state.session.splice(idx, 1);
+        renderSession();
+        toast('已撤销该条记录', 'ok');
+        await loadState();
+      } else {
+        btn.disabled = false;
+        toast('撤销失败', 'err', (res?.errors || []).join('；'));
+      }
+    })
+  );
+}
+
+$('#salesDate').addEventListener('change', async (e) => {
+  state.date = e.target.value || todayStr();
+  $('#returnDate').value = state.date;
+  await loadState();
+  toast(`日期切换为 ${state.date}`, '', '写入的是该日期的日期列');
+});
+
+/* ---------------- 每日退货 ---------------- */
+function renderReturnSelects() {
+  if (!state.data) return;
+  const r = state.data.returns;
+  $('#returnReason').innerHTML = (r.reasons || [])
+    .map((x) => `<option value="${escapeHtml(x)}">${escapeHtml(x)}</option>`)
+    .join('');
+  $('#returnRegion').innerHTML = (r.regions || [])
+    .map((x) => `<option value="${escapeHtml(x)}">${escapeHtml(x)}</option>`)
+    .join('');
+}
+
+async function loadReturnList() {
+  const res = await api(`/api/returns/list?date=${state.date}`);
+  const body = $('#returnTable tbody');
+  if (!res || !res.ok) {
+    body.innerHTML = `<tr><td colspan="6" class="empty small">${escapeHtml(res?.error || '读取失败')}</td></tr>`;
+    $('#returnRowCount').textContent = '0';
+    $('#returnTotal').textContent = '0.00';
+    return;
+  }
+  const items = res.items || [];
+  $('#returnFile').textContent = `${res.exists ? '文件' : '待创建'}：${res.path.split('\\').pop()}`;
+  $('#returnRowCount').textContent = String(items.length);
+  if (!items.length) {
+    body.innerHTML = '<tr><td colspan="6" class="empty small">当天还没有退货记录</td></tr>';
+  } else {
+    body.innerHTML = items
+      .map(
+        (it) => `<tr>
+        <td>${escapeHtml(it.date)}</td>
+        <td>${escapeHtml(it.region || '—')}</td>
+        <td>${escapeHtml(it.name)}</td>
+        <td class="num">${it.qty == null ? '' : it.qty}</td>
+        <td>${escapeHtml(it.reason || '—')}</td>
+        <td class="num">${it.amount == null ? '' : formatMoney(it.amount)}</td>
+      </tr>`
+      )
+      .join('');
+  }
+  const total = items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+  $('#returnTotal').textContent = total.toFixed(2);
+}
+
+let returnTimer = null;
+$('#returnSearch').addEventListener('input', (e) => {
+  clearTimeout(returnTimer);
+  const q = e.target.value.trim();
+  if (!q) {
+    state.rResults = [];
+    renderReturnResults();
+    return;
+  }
+  returnTimer = setTimeout(() => doReturnSearch(q), 120);
+});
+
+async function doReturnSearch(q) {
+  const res = await api(`/api/products?q=${encodeURIComponent(q)}&limit=25`);
+  if (!res || !res.items) return;
+  state.rResults = res.items;
+  state.rActive = res.items.length ? 0 : -1;
+  renderReturnResults();
+}
+
+function renderReturnResults() {
+  const box = $('#returnResults');
+  const q = $('#returnSearch').value.trim();
+  if (!q) {
+    box.innerHTML = '<div class="empty">输入关键词开始查找商品</div>';
+    return;
+  }
+  if (!state.rResults.length) {
+    box.innerHTML = '<div class="empty">没有匹配的商品（可先在「商品资料」重建库）</div>';
+    return;
+  }
+  box.innerHTML = state.rResults
+    .map((it, i) => {
+      const tables = (it.in_tables || []).map((k) => `<span class="badge ok">${escapeHtml(shortLabel(k))}</span>`).join('');
+      return `
+      <div class="result-item ${i === state.rActive ? 'active' : ''}" data-index="${i}">
+        <div>
+          <div class="result-name">${escapeHtml(it.name)}</div>
+          <div class="result-sub"><span>${escapeHtml(it.barcode || '无条码')}</span>${tables}</div>
+        </div>
+        <div class="result-price">${it.price == null ? '' : formatMoney(it.price)}</div>
+      </div>`;
+    })
+    .join('');
+  $$('.result-item', box).forEach((el) =>
+    el.addEventListener('click', () => chooseReturnProduct(Number(el.dataset.index)))
+  );
+  animateRows(box, '.result-item');
+}
+
+$('#returnSearch').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!state.rResults.length) return;
+    const d = e.key === 'ArrowDown' ? 1 : -1;
+    state.rActive = (state.rActive + d + state.rResults.length) % state.rResults.length;
+    renderReturnResults();
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    if (state.rActive >= 0) chooseReturnProduct(state.rActive);
+  } else if (e.key === 'Escape') {
+    $('#returnSearch').value = '';
+    state.rResults = [];
+    renderReturnResults();
+  }
+});
+
+function chooseReturnProduct(index) {
+  const item = state.rResults[index];
+  if (!item) return;
+  state.rSelected = item;
+  $('#returnName').textContent = item.name;
+  $('#returnMeta').textContent = `条码 ${item.barcode || '—'} · 零售价 ${item.price == null ? '—' : formatMoney(item.price)}`;
+  $('#returnQty').value = '';
+  $('#returnPrice').value = item.price ?? '';
+  $('#returnComposer').hidden = false;
+  setSelectIfExists('#returnRegion', item.meta?.region);
+  setSelectIfExists('#returnReason', item.meta?.reason);
+  updateReturnAmount();
+  setTimeout(() => $('#returnQty').focus(), 30);
+}
+
+/* 只在选项里确实存在时才选中，避免商品上次用的区域/原因被删掉后下拉框空转 */
+function setSelectIfExists(sel, value) {
+  const el = $(sel);
+  if (!el || !value) return;
+  if (Array.from(el.options).some((o) => o.value === value)) el.value = value;
+}
+
+function updateReturnAmount() {
+  const qty = parseFloat($('#returnQty').value) || 0;
+  const price = parseFloat($('#returnPrice').value) || 0;
+  $('#returnAmount').value = qty && price ? (Math.round(qty * price * 100) / 100).toFixed(2) : '';
+}
+
+$('#returnQty').addEventListener('input', updateReturnAmount);
+$('#returnPrice').addEventListener('input', updateReturnAmount);
+$('#returnQty').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    submitReturn();
+  }
+});
+$('#returnCancel').addEventListener('click', resetReturnComposer);
+
+function resetReturnComposer() {
+  $('#returnComposer').hidden = true;
+  state.rSelected = null;
+}
+
+$('#returnSubmit').addEventListener('click', () => submitReturn());
+$('#returnRefresh').addEventListener('click', () => loadReturnList());
+
+async function submitReturn() {
+  const item = state.rSelected;
+  if (!item) return;
+  const qtyRaw = $('#returnQty').value;
+  const qty = parseFloat(qtyRaw);
+  if (!qtyRaw || !Number.isFinite(qty) || qty === 0) {
+    toast('请填写数量', 'err');
+    $('#returnQty').focus();
+    return;
+  }
+  const price = parseFloat($('#returnPrice').value) || 0;
+  state.draftReturns.push({
+    barcode: item.barcode,
+    name: item.name,
+    qty,
+    price,
+    amount: Math.round(qty * price * 100) / 100,
+    reason: $('#returnReason').value,
+    region: $('#returnRegion').value,
+  });
+  renderDraftReturns();
+  resetReturnComposer();
+  $('#returnQty').value = '';
+  $('#returnPrice').value = '';
+  $('#returnAmount').value = '';
+  $('#returnSearch').focus();
+  toast(`已加入待导出（${state.draftReturns.length} 条）`, 'ok', '核对完点「写入退货明细」');
+}
+
+/* ---------------- 待导出：每日退货（按区域分组排序） ---------------- */
+function regionOrder() {
+  return (state.data?.returns?.regions || []).map((r) => String(r || '').trim()).filter(Boolean);
+}
+
+function regionRank(region, order) {
+  const r = String(region || '').trim();
+  const i = order.indexOf(r);
+  if (i !== -1) return i;
+  return r ? order.length + 1 : order.length + 2; // 未配置的区域排后面，空区域垫底
+}
+
+function sortByRegion(items) {
+  const order = regionOrder();
+  return items
+    .map((d, i) => ({ d, i, k: regionRank(d.region, order) }))
+    .sort((a, b) => a.k - b.k || a.i - b.i)
+    .map((x) => ({ d: x.d, i: x.i }));
+}
+
+function renderDraftReturns() {
+  const box = $('#returnDraftBox');
+  const list = $('#returnDraftList');
+  const total = state.draftReturns.length;
+  $('#returnDraftCount').textContent = total;
+  box.hidden = total === 0;
+  if (!total) {
+    list.innerHTML = '';
+    return;
+  }
+  const rows = sortByRegion(state.draftReturns);
+  let html = '';
+  let n = 0;
+  while (n < rows.length) {
+    const key = String(rows[n].d.region || '').trim();
+    let m = n;
+    while (m < rows.length && String(rows[m].d.region || '').trim() === key) m += 1;
+    const group = rows.slice(n, m);
+    const sum = group.reduce((s, x) => s + (Number(x.d.amount) || 0), 0);
+    html += `<div class="draft-group">
+        <span class="dg-name">${escapeHtml(key || '未填区域')}</span>
+        <span class="dg-meta">${group.length} 条</span>
+        <span class="dg-sum">${escapeHtml(formatMoney(sum))}</span>
+      </div>`;
+    group.forEach(({ d, i }) => {
+      html += `<div class="draft-item">
+        <div>
+          <div class="di-name">${escapeHtml(d.name)}</div>
+          <div class="di-sub">${escapeHtml(d.reason || '—')} · ${escapeHtml(formatMoney(d.price))} × ${d.qty} = ${escapeHtml(formatMoney(d.amount))}</div>
+        </div>
+        <div class="di-qty">${escapeHtml(formatMoney(d.amount))}</div>
+        <button class="di-x" data-draft-del="${i}" title="从待导出里删掉">×</button>
+      </div>`;
+    });
+    n = m;
+  }
+  list.innerHTML = html;
+  $$('[data-draft-del]', list).forEach((btn) =>
+    btn.addEventListener('click', () => {
+      state.draftReturns.splice(Number(btn.dataset.draftDel), 1);
+      renderDraftReturns();
+    })
+  );
+  animateRows(list, '.draft-item');
+}
+
+
+async function commitDraftReturns() {
+  if (!state.draftReturns.length) return;
+  const btn = $('#returnDraftCommit');
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '写入中…';
+  const payload = {
+    mode: 'return',
+    date: state.date,
+    // 按设置里的区域顺序排好再送进去，表格里就是按区域成段的
+    items: sortByRegion(state.draftReturns).map(({ d }) => ({
+      barcode: d.barcode,
+      name: d.name,
+      qty: d.qty,
+      price: d.price,
+      amount: d.amount,
+      reason: d.reason,
+      region: d.region,
+    })),
+  };
+  const res = await api('/api/entry', { method: 'POST', body: JSON.stringify(payload) });
+  btn.disabled = false;
+  btn.textContent = label;
+  if (!res || !res.ok) {
+    toast('写入退货明细失败', 'err', (res?.errors || [res?.error || '']).join('；'));
+    return;
+  }
+  const count = state.draftReturns.length;
+  state.draftReturns = [];
+  renderDraftReturns();
+  const file = res.file || {};
+  toast(`已写入退货明细 ${count} 条`, 'ok', `${(file.path || '').split('\\').pop()} · 共 ${file.rows || 0} 行`);
+  await loadReturnList();
+  await loadState();
+}
+
+$('#returnDraftCommit').addEventListener('click', commitDraftReturns);
+$('#salesDraftCommit').addEventListener('click', commitDraftSales);
+$('#salesDraftClear').addEventListener('click', () => {
+  if (!state.draftSales.length) return;
+  if (state.draftSales.length > 1 && !window.confirm(`清空待导出的 ${state.draftSales.length} 条？`)) return;
+  state.draftSales = [];
+  renderDraftSales();
+  toast('待导出已清空');
+});
+$('#returnDraftClear').addEventListener('click', () => {
+  if (!state.draftReturns.length) return;
+  if (state.draftReturns.length > 1 && !window.confirm(`清空待导出的 ${state.draftReturns.length} 条？`)) return;
+  state.draftReturns = [];
+  renderDraftReturns();
+  toast('待导出已清空');
+});
+
+$('#returnDate').addEventListener('change', async (e) => {
+  state.date = e.target.value || todayStr();
+  $('#salesDate').value = state.date;
+  await loadState();
+  await loadReturnList();
+  toast(`日期切换为 ${state.date}`, '', '退货会写进该日期的退货明细表');
+});
+
+$('#returnReveal').addEventListener('click', () =>
+  api('/api/reveal', {
+    method: 'POST',
+    body: JSON.stringify({ path: (state.data?.returns?.path || '').replace(/[^\\]+$/, '') }),
+  })
+);
+
+/* ---------------- 每日活动 ---------------- */
+const actDrop = $('#activityDrop');
+const actFile = $('#activityFile');
+let actBlobs = [];
+
+actDrop.addEventListener('click', () => actFile.click());
+actFile.addEventListener('change', () => {
+  if (actFile.files) addActivityFiles(Array.from(actFile.files));
+});
+
+['dragenter', 'dragover'].forEach((ev) =>
+  actDrop.addEventListener(ev, (e) => {
+    e.preventDefault();
+    actDrop.classList.add('drag');
+  })
+);
+['dragleave', 'drop'].forEach((ev) =>
+  actDrop.addEventListener(ev, (e) => {
+    e.preventDefault();
+    actDrop.classList.remove('drag');
+  })
+);
+actDrop.addEventListener('drop', (e) => {
+  const files = Array.from(e.dataTransfer?.files || []);
+  if (files.length) addActivityFiles(files);
+});
+
+document.addEventListener('paste', (e) => {
+  if (state.view !== 'activity') return;
+  const items = e.clipboardData?.items || [];
+  for (const it of items) {
+    if (it.type && it.type.startsWith('image/')) {
+      const f = it.getAsFile();
+      if (f) {
+        addActivityFiles([f]);
+        e.preventDefault();
+      }
+      break;
+    }
+  }
+});
+
+function addActivityFiles(files) {
+  for (const f of files) {
+    if (!f.type || !f.type.startsWith('image/')) continue;
+    actBlobs.push(f);
+  }
+  renderActivityThumbs();
+}
+
+function renderActivityThumbs() {
+  const box = $('#activityThumbs');
+  box.innerHTML = actBlobs
+    .map(
+      (f, i) => `<div class="thumb">
+        <img src="${URL.createObjectURL(f)}" alt="海报${i + 1}" />
+        <button class="thumb-x" data-del="${i}" title="移除">×</button>
+      </div>`
+    )
+    .join('');
+  $$('[data-del]', box).forEach((b) =>
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      actBlobs.splice(Number(b.dataset.del), 1);
+      renderActivityThumbs();
+    })
+  );
+  const n = actBlobs.length;
+  $('#activityRun').disabled = n === 0;
+  $('#activityStatus').textContent = n ? `已选择 ${n} 张海报` : '';
+}
+
+$('#activityRun').addEventListener('click', async () => {
+  if (!actBlobs.length) return;
+  const btn = $('#activityRun');
+  btn.disabled = true;
+  btn.textContent = '识别中…';
+  $('#activityStatus').textContent = '正在逐块识别价签，20 秒左右…';
+  const fd = new FormData();
+  actBlobs.forEach((f, i) => fd.append('files', f, f.name || `poster_${i + 1}.png`));
+  const res = await api('/api/activity', { method: 'POST', body: fd });
+  btn.disabled = false;
+  btn.textContent = '开始识别';
+  if (!res || !res.ok) {
+    $('#activityStatus').textContent = '';
+    toast('识别失败', 'err', res?.error || '');
+    return;
+  }
+  state.actItems = (res.items || []).map((it) => ({
+    include: !!(it.name || '').trim(),
+    name: it.name || '',
+    price: it.price || '',
+    unit: it.unit || '',
+    ok: !!it.ok,
+    source: it.source || '',
+    fixed: it.fixed || '',
+    deduped: !!it.deduped,
+    raw: {
+      name: it.raw_name ?? it.name ?? '',
+      price: it.raw_price ?? it.price ?? '',
+      unit: it.raw_unit ?? it.unit ?? '',
+    },
+  }));
+  state.actRaw = res.raw || [];
+  $('#activityRaw').textContent = state.actRaw.join('\n') || '（无文本）';
+  renderActivityItems();
+  const need = state.actItems.filter((it) => !it.ok).length;
+  const corrected = res.corrected || 0;
+  $('#activityStatus').textContent =
+    `识别到 ${state.actItems.length} 条${corrected ? ` · 记忆纠正 ${corrected} 条` : ''}${need ? ` · ${need} 条待核对` : ''}`;
+  if (!state.actItems.length) {
+    toast('没有识别到价签，请看原始文本', 'err');
+    return;
+  }
+  if (need) {
+    toast('识别完成，价格待核对', '', `${need} 条价格要对着海报核一下再复制`);
+  } else {
+    const ok = await copyText($('#activityOutput').value.trim());
+    toast(ok ? '识别完成，已复制到剪贴板' : '识别完成', 'ok', `${state.actItems.length} 行`);
+  }
+});
+
+$('#activityClear').addEventListener('click', () => {
+  actBlobs = [];
+  actFile.value = '';
+  state.actItems = [];
+  state.actRaw = [];
+  $('#activityRaw').textContent = '';
+  renderActivityThumbs();
+  renderActivityItems();
+});
+
+$('#activityAddRow').addEventListener('click', () => {
+  state.actItems.push({ include: true, name: '', price: '', unit: '', ok: true, source: '' });
+  renderActivityItems();
+});
+
+$('#activityAll').addEventListener('change', (e) => {
+  const on = e.target.checked;
+  state.actItems.forEach((it) => (it.include = on));
+  renderActivityItems();
+});
+
+function activityFlag(it) {
+  if (it.fixed === 'all') return '<span class="flag on" title="按纠错记忆改好：名称 / 价格 / 单位">记</span>';
+  if (it.fixed === 'name_unit') return '<span class="flag on" title="按纠错记忆改好：名称 / 单位（价格用本次识别值）">记</span>';
+  if (it.fixed === 'name') return '<span class="flag on" title="按纠错记忆改好：名称">记</span>';
+  if (it.deduped) return '<span class="flag" title="名称里已经带了价格，价格与单位不再重复输出">省</span>';
+  return '';
+}
+
+function renderActivityItems() {
+  const body = $('#activityTable tbody');
+  $('#activityCount').textContent = String(state.actItems.length);
+  if (!state.actItems.length) {
+    body.innerHTML = '<tr><td colspan="5" class="empty small">尚无识别结果</td></tr>';
+    $('#activityOutput').value = '';
+    $('#activityNeedCheck').textContent = '待核对 0 条';
+    return;
+  }
+  body.innerHTML = state.actItems
+    .map(
+      (it, i) => `<tr class="${it.ok ? '' : 'row-warn'}${it.fixed ? ' row-fixed' : ''}">
+        <td><input type="checkbox" data-i="${i}" data-k="include" ${it.include ? 'checked' : ''} /></td>
+        <td><input data-i="${i}" data-k="name" value="${escapeHtml(it.name)}" placeholder="商品名称"${it.name ? '' : ' class="need-name"'} /></td>
+        <td><input class="num-in" data-i="${i}" data-k="price" value="${escapeHtml(it.price)}" placeholder="价格" /></td>
+        <td><input data-i="${i}" data-k="unit" value="${escapeHtml(it.unit)}" placeholder="单位" /></td>
+        <td class="ta-c flag-cell">${activityFlag(it)}</td>
+      </tr>`
+    )
+    .join('');
+  $$('input', body).forEach((inp) =>
+    inp.addEventListener('input', () => {
+      const i = Number(inp.dataset.i);
+      const k = inp.dataset.k;
+      if (k === 'include') state.actItems[i].include = inp.checked;
+      else {
+        state.actItems[i][k] = inp.value;
+        if (k === 'price') {
+          state.actItems[i].ok = /^\d+(\.\d{1,2})?$/.test(inp.value.trim());
+          inp.closest('tr').classList.toggle('row-warn', !state.actItems[i].ok);
+        }
+      }
+      renderActivityOutput();
+    })
+  );
+  $$('input[type="checkbox"]', body).forEach((inp) =>
+    inp.addEventListener('change', () => {
+      state.actItems[Number(inp.dataset.i)].include = inp.checked;
+      renderActivityOutput();
+    })
+  );
+  renderActivityOutput();
+}
+
+function activityLine(it) {
+  return state.actTemplate
+    .replace(/\{name\}/g, it.name || '')
+    .replace(/\{price\}/g, it.price || '')
+    .replace(/\{unit\}/g, it.unit || '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([！!，,。：:])/g, '$1')
+    .trim();
+}
+
+function renderActivityOutput() {
+  const picked = state.actItems.filter((it) => it.include && (it.name || '').trim());
+  $('#activityOutput').value = picked.map(activityLine).join('\n');
+  const need = picked.filter((it) => !it.ok).length;
+  $('#activityNeedCheck').textContent = `待核对 ${need} 条`;
+}
+
+/* ---------------- 纠错记忆：把这次手改的地方记下来 ---------------- */
+const memNorm = (v) => String(v || '').replace(/\s+/g, '');
+
+async function learnActivityFixes(silent = false) {
+  const pairs = [];
+  state.actItems.forEach((it) => {
+    const raw = it.raw || {};
+    if (
+      memNorm(it.name) === memNorm(raw.name) &&
+      memNorm(it.price) === memNorm(raw.price) &&
+      memNorm(it.unit) === memNorm(raw.unit)
+    ) {
+      return;
+    }
+    pairs.push({
+      raw: { name: raw.name, price: raw.price, unit: raw.unit },
+      fixed: { name: it.name, price: it.price, unit: it.unit },
+    });
+  });
+  if (!pairs.length) {
+    if (!silent) toast('这次没有改动', '', '改完名称 / 价格 / 单位再点，才会记住');
+    return 0;
+  }
+  const res = await api('/api/ocr/learn', { method: 'POST', body: JSON.stringify({ pairs }) });
+  if (!res || !res.ok) {
+    toast('记住失败', 'err', res?.error || '');
+    return 0;
+  }
+  state.actItems.forEach((it) => {
+    it.raw = { name: it.name, price: it.price, unit: it.unit };
+  });
+  toast(`已记住 ${res.learned} 处改动`, 'ok', `下次识别出同样的原文会自动改好 · 已有 ${res.total} 条记忆`);
+  return res.learned;
+}
+
+/* ---------------- 设置页：OCR 纠错记忆 ---------------- */
+let memRows = [];
+
+async function loadOcrMemory() {
+  const box = $('#ocrMemList');
+  if (!box) return;
+  const res = await api('/api/ocr/memory');
+  memRows = (res && res.items) || [];
+  $('#ocrMemCount').textContent = `${memRows.length} 条`;
+  if (!memRows.length) {
+    box.innerHTML = '<p class="tiny">还没有记忆。在「每日活动」里手改几条再点「记住改动」（或直接复制，会自动记）。</p>';
+    return;
+  }
+  box.innerHTML = memRows
+    .map((m) => {
+      const rawPrice = [m.raw_price && `${m.raw_price}`, m.raw_unit].filter(Boolean).join(' ');
+      const fixPrice = [m.price, m.unit].filter(Boolean).join(' ');
+      return `<div class="mem-item">
+        <div class="mem-side">
+          <div class="mem-name">${escapeHtml(m.raw_name || '—')}</div>
+          <div class="mem-meta">${escapeHtml(rawPrice || '价格随活动变')}</div>
+        </div>
+        <div class="mem-arrow">→</div>
+        <div class="mem-side">
+          <div class="mem-name">${escapeHtml(m.name || '（清掉名称）')}</div>
+          <div class="mem-meta">${escapeHtml(fixPrice || '不输出价格')}</div>
+        </div>
+        <div class="mem-hit">${m.hits ? `用 ${m.hits} 次` : '未用上'}</div>
+        <button class="link" data-mem-del="${m.id}">删除</button>
+      </div>`;
+    })
+    .join('');
+  $$('[data-mem-del]', box).forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      const rs = await api('/api/ocr/memory/delete', {
+        method: 'POST',
+        body: JSON.stringify({ ids: [Number(btn.dataset.memDel)] }),
+      });
+      if (rs && rs.ok) loadOcrMemory();
+      else toast('删除失败', 'err');
+    })
+  );
+}
+
+$('#ocrMemRefresh').addEventListener('click', () => loadOcrMemory());
+$('#ocrMemClear').addEventListener('click', async () => {
+  if (!memRows.length) {
+    toast('还没有记忆');
+    return;
+  }
+  if (!window.confirm(`清空全部 ${memRows.length} 条纠错记忆？`)) return;
+  const res = await api('/api/ocr/memory/clear', { method: 'POST', body: '{}' });
+  if (res && res.ok) {
+    toast('已清空纠错记忆', 'ok');
+    loadOcrMemory();
+  } else {
+    toast('清空失败', 'err');
+  }
+});
+
+$('#activityCopy').addEventListener('click', async () => {
+  const text = $('#activityOutput').value.trim();
+  if (!text) {
+    toast('没有可复制的内容', 'err');
+    return;
+  }
+  const ok = await copyText(text);
+  toast(ok ? '已复制到剪贴板' : '复制失败，请手动选择复制', ok ? 'ok' : 'err', `${text.split('\n').length} 行`);
+  await learnActivityFixes(true);
+});
+
+$('#activityMemorize').addEventListener('click', () => learnActivityFixes(false));
+
+$('#activityTemplate').addEventListener('change', (e) => {
+  state.actTemplate = e.target.value || '{name}{price}{unit}！';
+  renderActivityOutput();
+});
+
+$('#activitySaveTemplate').addEventListener('click', async () => {
+  state.actTemplate = $('#activityTemplate').value || '{name}{price}{unit}！';
+  const res = await api('/api/config', {
+    method: 'POST',
+    body: JSON.stringify({ activity: { template: state.actTemplate } }),
+  });
+  if (res) toast('已保存输出格式', 'ok', state.actTemplate);
+});
+
+/* ---------------- 商品资料 ---------------- */
+let productTimer = null;
+$('#productSearch').addEventListener('input', (e) => {
+  clearTimeout(productTimer);
+  const q = e.target.value.trim();
+  if (!q) {
+    $('#productTable tbody').innerHTML = '<tr><td colspan="4" class="empty small">输入关键词查询</td></tr>';
+    return;
+  }
+  productTimer = setTimeout(async () => {
+    const res = await api(`/api/products?q=${encodeURIComponent(q)}&limit=60`);
+    const rows = (res?.items || []).map(
+      (it) => `<tr>
+        <td>${escapeHtml(it.name)}</td>
+        <td>${escapeHtml(it.barcode || '—')}</td>
+        <td class="num">${it.price == null ? '—' : formatMoney(it.price)}</td>
+        <td>${(it.in_tables || []).map((k) => `<span class="badge ok">${escapeHtml(shortLabel(k))}</span>`).join(' ') || '<span class="tiny">不在销售表</span>'}</td>
+      </tr>`
+    );
+    $('#productTable tbody').innerHTML =
+      rows.join('') || '<tr><td colspan="4" class="empty small">没有匹配的商品</td></tr>';
+  }, 140);
+});
+
+$('#reimportBtn').addEventListener('click', async () => {
+  $('#reimportBtn').disabled = true;
+  $('#reimportBtn').textContent = '重建中…';
+  const res = await api('/api/products/import', { method: 'POST', body: JSON.stringify({}) });
+  $('#reimportBtn').disabled = false;
+  $('#reimportBtn').textContent = '按商品档案重建库';
+  if (res?.ok) {
+    toast(`建库完成，共 ${res.imported} 条商品`, 'ok', res.source);
+    await loadState();
+  } else {
+    toast('建库失败', 'err', res?.error || '');
+  }
+});
+
+function buildTablePick() {
+  const box = $('#tablePick');
+  if (!state.data) return;
+  box.innerHTML = (state.data.tables || [])
+    .filter((t) => t.enabled)
+    .map((t) => `<button class="seg ${state.tablePick === t.key ? 'active' : ''}" data-t="${t.key}">${escapeHtml(shortLabel(t.key))}</button>`)
+    .join('');
+  $$('button', box).forEach((b) =>
+    b.addEventListener('click', () => {
+      state.tablePick = b.dataset.t;
+      buildTablePick();
+      loadSheetRows();
+    })
+  );
+  if (!state.tablePick && state.data.tables.length) state.tablePick = state.data.tables[0].key;
+}
+
+async function loadSheetRows() {
+  if (!state.data) return;
+  buildTablePick();
+  if (!state.tablePick) return;
+  const res = await api(`/api/table/${state.tablePick}/rows?date=${state.date}`);
+  const rows = res?.rows || [];
+  if (res?.error) {
+    $('#sheetTable tbody').innerHTML = `<tr><td colspan="4" class="empty small">${escapeHtml(res.error)}</td></tr>`;
+    return;
+  }
+  $('#sheetTable tbody').innerHTML =
+    rows
+      .map(
+        (r, i) => `<tr>
+        <td class="idx" title="Excel 里的第 ${r.row} 行（第 1 行是表头）">${i + 1}</td>
+        <td>${escapeHtml(r.name)}</td>
+        <td>${escapeHtml(r.barcode || '—')}</td>
+        <td class="num">${r.today == null ? '' : r.today}</td>
+      </tr>`
+      )
+      .join('') || '<tr><td colspan="4" class="empty small">该表暂无数据</td></tr>';
+}
+
+/* ---------------- 设置：退货原因 / 区域列表 ---------------- */
+const LIST_META = {
+  reasons: { chips: '#chipsReasons', newInput: '#newReason', addBtn: '#addReason', count: '#reasonCount', label: '退货原因' },
+  regions: { chips: '#chipsRegions', newInput: '#newRegion', addBtn: '#addRegion', count: '#regionCount', label: '退货区域' },
+};
+
+function renderListEditors() {
+  const r = state.data?.returns || {};
+  state.lists.reasons = [...(r.reasons || [])];
+  state.lists.regions = [...(r.regions || [])];
+  drawChips('reasons');
+  drawChips('regions');
+}
+
+function drawChips(kind) {
+  const meta = LIST_META[kind];
+  const box = $(meta.chips);
+  if (!box) return;
+  const list = state.lists[kind];
+  box.innerHTML =
+    list
+      .map(
+        (x, i) => `<span class="chip">${escapeHtml(x)}<button class="chip-x" data-kind="${kind}" data-i="${i}" title="删除「${escapeHtml(x)}」">×</button></span>`
+      )
+      .join('') || '<span class="tiny">还没有选项，至少加一项</span>';
+  $(meta.count).textContent = `${list.length} 项`;
+  $$('.chip-x', box).forEach((b) =>
+    b.addEventListener('click', () => removeListItem(b.dataset.kind, Number(b.dataset.i)))
+  );
+}
+
+async function persistList(kind) {
+  const res = await api('/api/config', {
+    method: 'POST',
+    body: JSON.stringify({ returns: { [kind]: state.lists[kind] } }),
+  });
+  if (!res || res.error) {
+    toast('列表保存失败', 'err', res?.error || '');
+    return false;
+  }
+  await loadState();
+  toast(`${LIST_META[kind].label}已保存`, 'ok', state.lists[kind].join(' · '));
+  return true;
+}
+
+async function addListItem(kind) {
+  const meta = LIST_META[kind];
+  const inp = $(meta.newInput);
+  const v = inp.value.trim();
+  if (!v) {
+    inp.focus();
+    return;
+  }
+  if (state.lists[kind].includes(v)) {
+    toast(`「${v}」已经在列表里`, 'err');
+    inp.select();
+    return;
+  }
+  state.lists[kind].push(v);
+  inp.value = '';
+  await persistList(kind);
+  inp.focus();
+}
+
+async function removeListItem(kind, i) {
+  if (state.lists[kind].length <= 1) {
+    toast('至少要保留一项', 'err', '否则「每日退货」里会没有可选内容');
+    return;
+  }
+  state.lists[kind].splice(i, 1);
+  await persistList(kind);
+}
+
+Object.entries(LIST_META).forEach(([kind, meta]) => {
+  $(meta.addBtn).addEventListener('click', () => addListItem(kind));
+  $(meta.newInput).addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addListItem(kind);
+    }
+  });
+});
+
+$('#fillKnownRegions').addEventListener('click', async () => {
+  const known = state.data?.returns?.known_regions || [];
+  const add = known.filter((x) => x && !state.lists.regions.includes(x));
+  if (!add.length) {
+    toast('没有新的历史区域', '', known.length ? `已收录 ${known.length} 个` : '退货表里还没有区域记录');
+    return;
+  }
+  state.lists.regions.push(...add);
+  await persistList('regions');
+});
+
+/* ---------------- 设置 ---------------- */
+function fillSettings() {
+  const cfg = state.data?.config;
+  if (!cfg) return;
+  $('#cfgProducts').value = cfg.products.path;
+  $('#cfgProductsSheet').value = cfg.products.sheet;
+  $('#cfgProductsHeader').value = cfg.products.header_row;
+  $('#cfgProductsBarcode').value = cfg.products.barcode_col;
+  $('#cfgProductsName').value = cfg.products.name_col;
+  $('#cfgProductsPrice').value = cfg.products.price_col;
+  $('#cfgOtherPath').value = cfg.tables.other.path;
+  $('#cfgOtherSheet').value = cfg.tables.other.sheet_pattern;
+  $('#cfgCigPath').value = cfg.tables.cigarette.path;
+  $('#cfgCigSheet').value = cfg.tables.cigarette.sheet_pattern;
+  $('#cfgReturnTpl').value = cfg.returns.template;
+  $('#cfgReturnDir').value = cfg.returns.output_dir;
+  $('#cfgReturnName').value = cfg.returns.filename;
+  $('#cfgSign').value = String(cfg.tables.other.qty_sign ?? -1);
+  $('#cfgActivityTemplate').value = (cfg.activity && cfg.activity.template) || '{name}{price}{unit}！';
+  $('#cfgMonth').value = state.data.month;
+  renderListEditors();
+  syncFieldTitles();
+}
+
+function syncFieldTitles() {
+  $$('#view-settings .field input').forEach((el) => {
+    el.title = el.value ? el.value : (el.placeholder || '');
+  });
+}
+
+$('#view-settings').addEventListener('input', (e) => {
+  if (e.target && e.target.tagName === 'INPUT') e.target.title = e.target.value;
+});
+
+async function saveSettings() {
+  const sign = parseInt($('#cfgSign').value, 10) || -1;
+  const patch = {
+    products: {
+      path: $('#cfgProducts').value.trim(),
+      sheet: $('#cfgProductsSheet').value.trim(),
+      header_row: parseInt($('#cfgProductsHeader').value, 10) || 1,
+      barcode_col: $('#cfgProductsBarcode').value.trim() || 'B',
+      name_col: $('#cfgProductsName').value.trim() || 'C',
+      price_col: $('#cfgProductsPrice').value.trim() || 'D',
+    },
+    tables: {
+      other: { path: $('#cfgOtherPath').value.trim(), sheet_pattern: $('#cfgOtherSheet').value.trim(), qty_sign: sign },
+      cigarette: { path: $('#cfgCigPath').value.trim(), sheet_pattern: $('#cfgCigSheet').value.trim(), qty_sign: sign },
+    },
+    returns: {
+      template: $('#cfgReturnTpl').value.trim(),
+      output_dir: $('#cfgReturnDir').value.trim(),
+      filename: $('#cfgReturnName').value.trim(),
+      reasons: state.lists.reasons,
+      regions: state.lists.regions,
+    },
+    activity: { template: $('#cfgActivityTemplate').value.trim() || '{name}{price}{unit}！' },
+  };
+  const res = await api('/api/config', { method: 'POST', body: JSON.stringify(patch) });
+  if (res) {
+    state.actTemplate = res.activity?.template || state.actTemplate;
+    toast('设置已保存', 'ok');
+    await loadState();
+  }
+}
+
+$('#saveSettings').addEventListener('click', saveSettings);
+
+/* 路径字段：调后端弹系统对话框选文件 / 文件夹（浏览器拿不到本地完整路径） */
+$$('#view-settings .pick').forEach((btn) =>
+  btn.addEventListener('click', async () => {
+    const input = $('#' + btn.dataset.target);
+    if (!input) return;
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '…';
+    try {
+      const res = await api('/api/pick', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: btn.dataset.pick || 'file',
+          title: btn.dataset.title || '选择文件',
+          start: input.value.trim(),
+        }),
+      });
+      if (!res) return;
+      if (res.cancelled) return;
+      if (!res.ok) {
+        toast('没有选出路径', 'err', res.error || '');
+        return;
+      }
+      input.value = res.path;
+      input.title = res.path;
+      await saveSettings();
+      toast('已选择并保存', 'ok', res.path);
+    } catch (e) {
+      toast('没有选出路径', 'err', String((e && e.message) || e));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  })
+);
+
+$$('[data-make-month]').forEach((btn) =>
+  btn.addEventListener('click', async () => {
+    const month = parseInt($('#cfgMonth').value, 10);
+    if (!month) return;
+    btn.disabled = true;
+    const res = await api('/api/month-sheet', {
+      method: 'POST',
+      body: JSON.stringify({ table: btn.dataset.makeMonth, month }),
+    });
+    btn.disabled = false;
+    if (res?.ok) {
+      toast(`已生成表页「${res.sheet}」`, 'ok', `来源：${res.source} · 已结转上期库存`);
+      await loadState();
+    } else {
+      toast('生成失败', 'err', res?.error || '');
+    }
+  })
+);
+
+$('#revealData').addEventListener('click', () => api('/api/reveal', { method: 'POST', body: JSON.stringify({ kind: 'data' }) }));
+$('#revealBackup').addEventListener('click', () =>
+  api('/api/reveal', { method: 'POST', body: JSON.stringify({ kind: 'backup' }) })
+);
+$('#revealDesktop').addEventListener('click', () =>
+  api('/api/reveal', { method: 'POST', body: JSON.stringify({ kind: 'desktop' }) })
+);
+
+/* ---------------- 首次引导 ---------------- */
+const OB_FIELDS = {
+  products: {
+    kind: 'file', title: '选择商品档案表格', valId: 'Products',
+    build: (p) => ({ products: { path: p } }), get: (c) => c.products.path,
+  },
+  other: {
+    kind: 'file', title: '选择其他物品库存销量表', valId: 'Other',
+    build: (p) => ({ tables: { other: { path: p } } }), get: (c) => c.tables.other.path,
+  },
+  cigarette: {
+    kind: 'file', title: '选择香烟每日销售记录表', valId: 'Cig',
+    build: (p) => ({ tables: { cigarette: { path: p } } }), get: (c) => c.tables.cigarette.path,
+  },
+  template: {
+    kind: 'file', title: '选择退货明细模板', valId: 'Tpl',
+    build: (p) => ({ returns: { template: p } }), get: (c) => c.returns.template,
+  },
+  outdir: {
+    kind: 'dir', title: '选择退货明细输出目录', valId: 'Dir',
+    build: (p) => ({ returns: { output_dir: p } }), get: (c) => c.returns.output_dir,
+  },
+};
+
+function obCfg() {
+  return state.data && state.data.config;
+}
+
+function renderOnboard() {
+  const cfg = obCfg();
+  if (!cfg) return;
+  Object.entries(OB_FIELDS).forEach(([key, spec]) => {
+    const val = spec.get(cfg) || '';
+    const el = $(`#obVal${spec.valId}`);
+    const row = $(`.ob-row[data-ob-key="${key}"]`);
+    if (el) {
+      el.textContent = val || '未选择';
+      el.title = val || '';
+    }
+    if (row) row.classList.toggle('done', !!val);
+  });
+  const count = (state.data && state.data.products && state.data.products.count) || 0;
+  const chosen = !!(cfg.products && cfg.products.path);
+  $('#obBuild').hidden = !(chosen && count === 0);
+}
+
+function openOnboard() {
+  renderOnboard();
+  $('#onboard').hidden = false;
+  document.body.classList.add('ob-open');
+  if (canAnimate()) {
+    G.fromTo('.ob-card', { y: 14, opacity: 0 }, { y: 0, opacity: 1, duration: .32, ease: 'power2.out', clearProps: 'transform,opacity' });
+    setTimeout(() => G.set('.ob-card', { clearProps: 'transform,opacity' }), 900);
+  }
+  $('#obDone').focus();
+}
+
+async function closeOnboard(withTour) {
+  $('#onboard').hidden = true;
+  document.body.classList.remove('ob-open');
+  const res = await api('/api/config', { method: 'POST', body: JSON.stringify({ ui: { onboarded: true } }) });
+  if (res && !res.error && state.data) state.data.config = res;
+  if (withTour) setTimeout(() => maybeTour(), 240);
+}
+
+function maybeOnboard() {
+  const cfg = obCfg();
+  if (!cfg) return false;
+  const seen = !!(cfg.ui && cfg.ui.onboarded);
+  if (seen) return false;
+  openOnboard();
+  return true;
+}
+
+$$('[data-ob-pick]').forEach((btn) => btn.addEventListener('click', async () => {
+  const key = btn.dataset.obPick;
+  const spec = OB_FIELDS[key];
+  if (!spec) return;
+  btn.disabled = true;
+  try {
+    const res = await api('/api/pick', { method: 'POST', body: JSON.stringify({ kind: spec.kind, title: spec.title }) });
+    if (!res || res.error) {
+      toast('没能打开选择框', 'err', (res && res.error) || '');
+      return;
+    }
+    if (res.cancelled || !res.path) return;
+    const saved = await api('/api/config', { method: 'POST', body: JSON.stringify(spec.build(res.path)) });
+    if (!saved || saved.error) {
+      toast('路径没存上', 'err', (saved && saved.error) || '');
+      return;
+    }
+    if (state.data) state.data.config = saved;
+    renderOnboard();
+    fillSettings();
+    toast('已记下', '', spec.get(saved));
+  } finally {
+    btn.disabled = false;
+  }
+}));
+
+$('#obBuildBtn').addEventListener('click', async () => {
+  const btn = $('#obBuildBtn');
+  btn.disabled = true;
+  btn.textContent = '正在读表…';
+  try {
+    const res = await api('/api/products/import', { method: 'POST', body: JSON.stringify({}) });
+    if (!res || !res.ok) {
+      toast('建库失败', 'err', (res && res.error) || '');
+      return;
+    }
+    toast('商品库已建好', '', `导入 ${res.imported} 条 · ${res.source}`);
+    await loadState();
+    renderOnboard();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '按商品档案建库';
+  }
+});
+
+$('#obDone').addEventListener('click', () => closeOnboard(true));
+$('#obLater').addEventListener('click', () => closeOnboard(false));
+$('#openOnboard').addEventListener('click', () => openOnboard());
+
+/* ---------------- 使用指引（逐页走流程） ---------------- */
+const TOUR_STEPS = [
+  { view: 'sales', sel: '.sidebar', title: '左边这五个，就是一天的全部动作',
+    body: '01 每日销售 · 02 每日退货 · 03 每日活动 · 04 商品资料 · 05 设置。红条标着当前在哪一页，点一下就能切。' },
+  { view: 'sales', sel: '#salesMode', title: '先定这次是「记销售」还是「记入库」',
+    body: '同一个搜索框，两个模式写进同一张表的不同列：销售记负数、入库记正数。右边的日期决定写进哪一天。' },
+  { view: 'sales', sel: '#salesSearch', title: '搜商品：名称、条码，或条码后四位',
+    body: '打两三个字就出候选，回车选定第一条。条码记不全就只打最后四位，比如 2120。' },
+  { view: 'sales', sel: '.search-panel', title: '选定后在这一块填数量',
+    body: '数量回车 → 进「待导出」清单，不会立刻往表里写。单价、写进哪张表哪一列都会自动带出来。' },
+  { view: 'sales', sel: '.status-panel', title: '这里随时知道今天填到哪了',
+    body: '两张表各有多少行、今天那一列填了没有、这一批录了几条，都在这儿。' },
+  { view: 'sales', title: '核对完，再一起写进表',
+    body: '「待导出」里可以逐条删；点「写入表格」时一次性写进去，写前自动备份。同一天同一商品会累加，不会覆盖。' },
+  { view: 'returns', sel: '#returnSearch', title: '退货：一样的搜法',
+    body: '选定商品后填数量、单价，再选原因和区域，金额自己算。' },
+  { view: 'returns', sel: '.grid-entry > aside', title: '右边就是当天退货表的内容',
+    body: '区域列会按区域自动分段合并；没在设置里登记的区域排最后，合计金额在底下。' },
+  { view: 'returns', title: '攒一批，再写一次',
+    body: '每条点「加入待导出」；攒够点「写入退货明细」——当天表只建一次，再写就续在后面，区域也会重新排序。' },
+  { view: 'activity', sel: '#activityDrop', title: '活动海报：拖进来或点着选',
+    body: '可以多张。点「开始识别」后，黄底价签会被单独切出来放大再认，避免把「超低价」这类促销语当成商品。' },
+  { view: 'activity', sel: '#activityTable', title: '逐行核对，第 5 列告诉你要不要动手',
+    body: '「记」= 套用过纠错记忆，「省」= 名称里已经带了价格。手改过的行点「记住改动」，下次同样的原文自动改好。' },
+  { view: 'activity', sel: '#activityCopy', title: '复制出来的就是最终文案',
+    body: '按 {name}{price}{unit}！ 拼好，粘贴到群里就是一条条；格式在设置 → 录入规则里改。' },
+  { view: 'products', sel: '#productSearch', title: '底档：六万多条随查',
+    body: '名称、条码都能模糊搜，还会标出这个商品在哪张表里。下面「表内商品」用来看今天哪些行已经有数。' },
+  { view: 'products', sel: '#reimportBtn', title: '档案更新后，重建一次库',
+    body: '你改了商品档案就点这里重导一次，搜索才跟着变；只读原表，不改它。' },
+  { view: 'settings', sel: '.set-tabs', title: '设置分五栏，不用翻一长条',
+    body: '表格与路径 · 退货选项 · 录入规则 · 识别与记忆 · 月份与数据。每次点「选择」选路径是立刻保存的。' },
+];
+
+let tourIdx = 0;
+let tourRaf = 0;
+
+function tourCfg() {
+  return state.data && state.data.config;
+}
+
+function tourPosition() {
+  const step = TOUR_STEPS[tourIdx];
+  if (!step) return;
+  const hole = $('#tourHole');
+  const card = $('#tourCard');
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const cw = card.offsetWidth;
+  const ch = card.offsetHeight;
+  const target = step.sel ? document.querySelector(step.sel) : null;
+  let rect = null;
+  if (target) {
+    const r = target.getBoundingClientRect();
+    if (r.width > 2 && r.height > 2) rect = r;
+  }
+
+  $('#tour').classList.toggle('dim', !rect);
+  $('#tour').style.background = rect ? '' : 'rgba(27, 26, 23, .58)';
+
+  if (!rect) {
+    hole.hidden = true;
+    card.style.left = Math.round(Math.max(12, (vw - cw) / 2)) + 'px';
+    card.style.top = Math.round(Math.max(16, (vh - ch) / 2)) + 'px';
+    return;
+  }
+
+  const pad = 6;
+  const top = Math.max(4, rect.top - pad);
+  const left = Math.max(4, rect.left - pad);
+  const w = Math.min(vw - left - 4, rect.width + pad * 2);
+  const h = Math.min(vh - top - 4, rect.height + pad * 2);
+  hole.hidden = false;
+  hole.style.top = `${top}px`;
+  hole.style.left = `${left}px`;
+  hole.style.width = `${w}px`;
+  hole.style.height = `${h}px`;
+
+  const gap = 14;
+  let x;
+  let y;
+  if (vh - (top + h) >= ch + gap) {
+    y = top + h + gap;
+    x = left + w / 2 - cw / 2;
+  } else if (top >= ch + gap) {
+    y = top - gap - ch;
+    x = left + w / 2 - cw / 2;
+  } else if (vw - (left + w) >= cw + gap) {
+    x = left + w + gap;
+    y = top + h / 2 - ch / 2;
+  } else if (left >= cw + gap) {
+    x = left - gap - cw;
+    y = top + h / 2 - ch / 2;
+  } else {
+    x = (vw - cw) / 2;
+    y = vh - ch - 16;
+  }
+  x = Math.min(Math.max(12, x), Math.max(12, vw - cw - 12));
+  y = Math.min(Math.max(12, y), Math.max(12, vh - ch - 12));
+  card.style.left = `${Math.round(x)}px`;
+  card.style.top = `${Math.round(y)}px`;
+}
+
+function tourScroll() {
+  if (tourRaf) return;
+  tourRaf = requestAnimationFrame(() => {
+    tourRaf = 0;
+    tourPosition();
+  });
+}
+
+function tourGoto(i) {
+  tourIdx = Math.max(0, Math.min(TOUR_STEPS.length - 1, i));
+  const step = TOUR_STEPS[tourIdx];
+  $('#tourStep').textContent = `${String(tourIdx + 1).padStart(2, '0')} / ${String(TOUR_STEPS.length).padStart(2, '0')}`;
+  $('#tourTitle').textContent = step.title;
+  $('#tourBody').textContent = step.body;
+  $('#tourPrev').disabled = tourIdx === 0;
+  $('#tourNext').textContent = tourIdx === TOUR_STEPS.length - 1 ? '知道了' : '下一步';
+
+  const anchor = () => {
+    const target = step.sel ? document.querySelector(step.sel) : null;
+    if (target) target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' });
+    requestAnimationFrame(tourPosition);
+    setTimeout(tourPosition, 280);
+  };
+  if (step.view && state.view !== step.view) {
+    switchView(step.view);
+    setTimeout(anchor, 70);
+  } else {
+    anchor();
+  }
+}
+
+function startTour() {
+  if (!TOUR_STEPS.length) return;
+  $('#tour').hidden = false;
+  document.body.classList.add('tour-open');
+  tourGoto(0);
+  window.addEventListener('resize', tourScroll);
+  window.addEventListener('scroll', tourScroll, true);
+}
+
+async function stopTour() {
+  $('#tour').hidden = true;
+  $('#tourHole').hidden = true;
+  document.body.classList.remove('tour-open');
+  window.removeEventListener('resize', tourScroll);
+  window.removeEventListener('scroll', tourScroll, true);
+  const res = await api('/api/config', { method: 'POST', body: JSON.stringify({ ui: { tour_done: true } }) });
+  if (res && !res.error && state.data) state.data.config = res;
+}
+
+function maybeTour() {
+  const cfg = tourCfg();
+  if (!cfg) return false;
+  if (cfg.ui && cfg.ui.tour_done) return false;
+  startTour();
+  return true;
+}
+
+$('#tourNext').addEventListener('click', () => {
+  if (tourIdx >= TOUR_STEPS.length - 1) stopTour();
+  else tourGoto(tourIdx + 1);
+});
+$('#tourPrev').addEventListener('click', () => tourGoto(tourIdx - 1));
+$('#tourSkip').addEventListener('click', () => stopTour());
+$('#openTour').addEventListener('click', () => startTour());
+
+/* ---------------- 启动 ---------------- */
+async function boot() {
+  $('#salesDate').value = state.date;
+  $('#returnDate').value = state.date;
+  await Promise.all([loadState(), ensureGsap()]);
+  document.documentElement.dataset.motion = canAnimate() ? `gsap-${G.version}` : 'off';
+  renderSession();
+  renderSalesResults();
+  placeNavInd(false);
+  requestAnimationFrame(() => placeNavInd(false));
+  animateView($('#view-sales'));
+  window.addEventListener('resize', () => placeNavInd(false));
+  $('#salesSearch').focus();
+  if (!maybeOnboard()) maybeTour();
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (!$('#tour').hidden) { stopTour(); return; }
+      if (!$('#onboard').hidden) { closeOnboard(false); return; }
+      if (!$('#salesComposer').hidden) resetSalesComposer();
+      if (!$('#returnComposer').hidden) resetReturnComposer();
+    }
+    if (!$('#tour').hidden) {
+      if (e.key === 'ArrowRight') { e.preventDefault(); $('#tourNext').click(); }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); $('#tourPrev').click(); }
+    }
+  });
+}
+
+boot();

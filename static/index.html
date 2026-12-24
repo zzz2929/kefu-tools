@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>客服台账 · 商超每日工作台</title>
+  <link rel="stylesheet" href="/static/style.css?v=20261223u" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">客</div>
+        <div class="brand-text">
+          <strong>客服台账</strong>
+          <span>KEFU&nbsp;LEDGER</span>
+        </div>
+      </div>
+
+      <nav class="nav" id="nav">
+        <span class="nav-ind" id="navInd" aria-hidden="true"></span>
+        <button class="nav-item active" data-view="sales" title="每日销售">
+          <span class="nav-idx">01</span><span class="nav-label">每日销售</span>
+        </button>
+        <button class="nav-item" data-view="returns" title="每日退货">
+          <span class="nav-idx">02</span><span class="nav-label">每日退货</span>
+        </button>
+        <button class="nav-item" data-view="activity" title="每日活动">
+          <span class="nav-idx">03</span><span class="nav-label">每日活动</span>
+        </button>
+        <button class="nav-item" data-view="products" title="商品资料">
+          <span class="nav-idx">04</span><span class="nav-label">商品资料</span>
+        </button>
+        <button class="nav-item" data-view="settings" title="设置">
+          <span class="nav-idx">05</span><span class="nav-label">设置</span>
+        </button>
+      </nav>
+
+      <div class="side-foot">
+        <div class="side-stamp">
+          <div class="side-date" id="sideDate">--</div>
+          <div class="side-week" id="sideWeek">--</div>
+        </div>
+        <div class="side-tip"><kbd>Enter</kbd> 选中 / 提交<br /><kbd>Esc</kbd> 取消当前填写</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- ============ 每日销售 ============ -->
+      <section class="view active" id="view-sales">
+        <header class="view-head">
+          <div class="vh-left">
+            <div class="eyebrow"><b>01</b> 日常录入</div>
+            <h1>每日销售</h1>
+            <p class="sub">搜商品 → 填数量 → 写进当天那一列</p>
+          </div>
+          <div class="head-tools">
+            <label class="field inline">
+              <span>日期</span>
+              <input type="date" id="salesDate" />
+            </label>
+            <div class="segmented" id="salesMode">
+              <button class="seg active" data-mode="sale">记销售</button>
+              <button class="seg" data-mode="stock">记入库</button>
+            </div>
+          </div>
+        </header>
+
+        <div class="tabs" id="salesTabs" role="tablist"></div>
+
+        <div class="grid-entry">
+          <div class="panel search-panel">
+            <div class="search-wrap">
+              <span class="search-glyph" aria-hidden="true">⌕</span>
+              <input id="salesSearch" class="search-input" type="text" autocomplete="off"
+                     placeholder="商品名称 / 条码 / 条码后四位" />
+              <span class="search-hint" id="salesSearchHint">Enter 选定</span>
+            </div>
+            <div class="result-list" id="salesResults">
+              <div class="empty">输入关键词开始查找商品</div>
+            </div>
+
+            <div class="composer" id="salesComposer" hidden>
+              <div class="composer-head">
+                <div>
+                  <div class="composer-name" id="salesName">--</div>
+                  <div class="composer-meta" id="salesMeta">--</div>
+                </div>
+                <button class="ghost small" id="salesCancel">取消</button>
+              </div>
+              <div class="composer-grid">
+                <label class="field">
+                  <span>数量</span>
+                  <input id="salesQty" type="number" step="0.001" min="0" inputmode="decimal" />
+                </label>
+                <label class="field">
+                  <span>写入表格</span>
+                  <input id="salesTarget" readonly />
+                </label>
+              </div>
+              <div class="composer-foot">
+                <span class="tiny" id="salesTip">回车加入待导出，核对完再一起写进表格</span>
+                <div class="mini-row">
+                  <button class="ghost small" id="salesAppend" hidden>表内没有？追加到表尾</button>
+                  <button class="primary" id="salesSubmit">加入待导出</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="draft-box" id="salesDraftBox" hidden>
+              <div class="draft-head">
+                <h2>待导出 <span class="pill" id="salesDraftCount">0</span></h2>
+                <div class="mini-row">
+                  <button class="ghost small" id="salesDraftClear">清空</button>
+                  <button class="primary" id="salesDraftCommit">写入表格</button>
+                </div>
+              </div>
+              <div class="draft-list" id="salesDraftList"></div>
+              <p class="tiny" id="salesDraftTip">还没写进表格，可以删行；一次性写入后，同一天同一商品会在表里累加。</p>
+            </div>
+          </div>
+
+          <aside class="panel status-panel">
+            <div class="panel-head">
+              <h2>今日进度</h2>
+            </div>
+            <div id="statusCards" class="status-cards"></div>
+            <div class="divider dashed"></div>
+            <div class="panel-head">
+              <h2>本次已录入 <span class="pill" id="sessionCount">0</span></h2>
+            </div>
+            <div class="session-list" id="sessionList">
+              <div class="empty small">还没有录入记录</div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ============ 每日退货 ============ -->
+      <section class="view" id="view-returns">
+        <header class="view-head">
+          <div class="vh-left">
+            <div class="eyebrow"><b>02</b> 退换货</div>
+            <h1>每日退货</h1>
+            <p class="sub">按模板建当天明细 → 搜商品 → 填数量 / 原因 → 自动合计</p>
+          </div>
+          <div class="head-tools">
+            <label class="field inline">
+              <span>日期</span>
+              <input type="date" id="returnDate" />
+            </label>
+            <button class="ghost small" id="returnReveal">打开当天退货表</button>
+          </div>
+        </header>
+
+        <div class="grid-entry">
+          <div class="panel search-panel">
+            <div class="search-wrap">
+              <span class="search-glyph" aria-hidden="true">⌕</span>
+              <input id="returnSearch" class="search-input" type="text" autocomplete="off"
+                     placeholder="商品名称 / 条码 / 条码后四位" />
+              <span class="search-hint">Enter 选定</span>
+            </div>
+            <div class="result-list" id="returnResults">
+              <div class="empty">输入关键词开始查找商品</div>
+            </div>
+
+            <div class="composer" id="returnComposer" hidden>
+              <div class="composer-head">
+                <div>
+                  <div class="composer-name" id="returnName">--</div>
+                  <div class="composer-meta" id="returnMeta">--</div>
+                </div>
+                <button class="ghost small" id="returnCancel">取消</button>
+              </div>
+              <div class="composer-grid">
+                <label class="field">
+                  <span>数量</span>
+                  <input id="returnQty" type="number" step="0.001" min="0" inputmode="decimal" />
+                </label>
+                <label class="field">
+                  <span>单价（默认零售价）</span>
+                  <input id="returnPrice" type="number" step="0.01" min="0" inputmode="decimal" />
+                </label>
+                <label class="field">
+                  <span>金额</span>
+                  <input id="returnAmount" type="number" step="0.01" readonly />
+                </label>
+                <label class="field">
+                  <span>原因</span>
+                  <select id="returnReason"></select>
+                </label>
+                <label class="field">
+                  <span>区域</span>
+                  <select id="returnRegion"></select>
+                </label>
+              </div>
+              <div class="composer-foot">
+                <span class="tiny">回车加入待导出；最后一次写入当天退货表</span>
+                <button class="primary" id="returnSubmit">加入待导出</button>
+              </div>
+            </div>
+
+            <div class="draft-box" id="returnDraftBox" hidden>
+              <div class="draft-head">
+                <h2>待导出 <span class="pill" id="returnDraftCount">0</span></h2>
+                <div class="mini-row">
+                  <button class="ghost small" id="returnDraftClear">清空</button>
+                  <button class="primary" id="returnDraftCommit">写入退货明细</button>
+                </div>
+              </div>
+              <div class="draft-list" id="returnDraftList"></div>
+              <p class="tiny" id="returnDraftTip">确认后一次性写进当天的退货表（写前自动备份）；没写入前都可以删行。</p>
+            </div>
+          </div>
+
+          <aside class="panel">
+            <div class="panel-head">
+              <h2>当天退货明细 <span class="pill" id="returnRowCount">0</span></h2>
+              <button class="ghost small" id="returnRefresh">刷新</button>
+            </div>
+            <div class="tiny" id="returnFile">--</div>
+            <div class="table-wrap tall">
+              <table class="data-table" id="returnTable">
+                <thead><tr><th>日期</th><th>区域</th><th>商品名称</th><th class="ta-r">数量</th><th>原因</th><th class="ta-r">金额</th></tr></thead>
+                <tbody><tr><td colspan="6" class="empty small">当天还没有退货记录</td></tr></tbody>
+              </table>
+            </div>
+            <div class="divider dashed"></div>
+            <div class="stat-row">
+              <span>合计金额</span>
+              <strong id="returnTotal">0.00</strong>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ============ 每日活动 ============ -->
+      <section class="view" id="view-activity">
+        <header class="view-head">
+          <div class="vh-left">
+            <div class="eyebrow"><b>03</b> 海报转录</div>
+            <h1>每日活动</h1>
+            <p class="sub">上传活动海报（可多张）→ 识别商品 / 促销价 / 单位 → 核对后复制</p>
+          </div>
+          <div class="head-tools">
+            <label class="field inline">
+              <span>输出格式</span>
+              <input type="text" id="activityTemplate" class="w-200" />
+            </label>
+            <button class="ghost" id="activitySaveTemplate">保存格式</button>
+          </div>
+        </header>
+
+        <div class="grid-ocr">
+          <div class="panel">
+            <div class="drop-zone" id="activityDrop">
+              <input type="file" id="activityFile" accept="image/*" multiple hidden />
+              <div class="drop-mark" aria-hidden="true">＋</div>
+              <div class="drop-title">把海报拖进来，或点击选择、<kbd>Ctrl</kbd>+<kbd>V</kbd> 粘贴</div>
+              <div class="drop-sub">可一次多张 · 本机离线识别 · 不出内网</div>
+            </div>
+            <div class="thumb-strip" id="activityThumbs"></div>
+            <div class="ocr-actions">
+              <button class="primary" id="activityRun" disabled>开始识别</button>
+              <button class="ghost" id="activityClear">清空</button>
+              <span class="tiny" id="activityStatus"></span>
+            </div>
+            <div class="divider dashed"></div>
+            <p class="note">
+              <b>识别方式</b>　找黄色「促销价」价签 → 裁下放大单独识别 → 按卡片网格配回商品名。
+              价格取最后两位为分位；<mark>标黄的价格请对着海报核一眼</mark>（如 1.98 只读到 98 会补成 0.98）。
+            </p>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>活动商品 <span class="pill" id="activityCount">0</span></h2>
+              <div class="mini-row">
+                <button class="ghost small" id="activityAddRow">加一行</button>
+                <button class="ghost small" id="activityMemorize" title="把这次手改的名称/价格/单位记下来，下次识别出同样的原文自动改好">记住改动</button>
+                <button class="primary small" id="activityCopy">复制全部</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table act-table" id="activityTable">
+                <thead><tr><th class="ta-c w-check"><input type="checkbox" id="activityAll" checked /></th><th>商品名称</th><th class="ta-r w-price">价格</th><th class="w-unit">单位</th><th class="ta-c w-flag" title="记 = 按纠错记忆自动改好，省 = 名称里已带价格"></th></tr></thead>
+                <tbody><tr><td colspan="5" class="empty small">尚无识别结果</td></tr></tbody>
+              </table>
+            </div>
+            <div class="divider dashed"></div>
+            <div class="panel-head">
+              <h2>输出文本</h2>
+              <span class="tiny" id="activityNeedCheck">待核对 0 条</span>
+            </div>
+            <textarea id="activityOutput" class="ocr-output" spellcheck="false"></textarea>
+            <details class="raw">
+              <summary>查看 OCR 原始文本行</summary>
+              <pre id="activityRaw"></pre>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 商品资料 ============ -->
+      <section class="view" id="view-products">
+        <header class="view-head">
+          <div class="vh-left">
+            <div class="eyebrow"><b>04</b> 底档</div>
+            <h1>商品资料</h1>
+            <p class="sub">以商品档案建库，支持名称与条码模糊检索</p>
+          </div>
+          <div class="head-tools">
+            <span class="pill" id="productCount">0 条</span>
+            <button class="ghost" id="reimportBtn">按商品档案重建库</button>
+          </div>
+        </header>
+
+        <div class="panel">
+          <div class="search-wrap compact">
+            <span class="search-glyph" aria-hidden="true">⌕</span>
+            <input id="productSearch" class="search-input" type="text" placeholder="搜索商品名称 / 条码" />
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="productTable">
+              <thead>
+                <tr><th>商品名称</th><th>条码</th><th class="ta-r">零售价</th><th>所属表</th></tr>
+              </thead>
+              <tbody><tr><td colspan="4" class="empty small">输入关键词查询</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>表内商品 · 今日填写情况</h2>
+            <div class="segmented" id="tablePick"></div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="sheetTable">
+              <thead><tr><th class="w-idx" title="序号；悬停数字可看它在 Excel 里的行号">#</th><th>商品名称</th><th>条码</th><th class="ta-r">今日数量</th></tr></thead>
+              <tbody><tr><td colspan="4" class="empty small">选择表格查看</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 设置 ============ -->
+      <section class="view" id="view-settings">
+        <header class="view-head">
+          <div class="vh-left">
+            <div class="eyebrow"><b>05</b> 维护</div>
+            <h1>设置</h1>
+            <p class="sub">表格路径、写入规则、退货选项与月份表页</p>
+          </div>
+          <div class="head-tools">
+            <button class="ghost small" id="openOnboard" title="再看一遍表格选择引导">使用引导</button>
+            <button class="ghost small" id="openTour" title="逐页走一遍所有功能的用法">使用指引</button>
+            <button class="primary" id="saveSettings">保存设置</button>
+          </div>
+        </header>
+
+        <div class="tabs set-tabs" role="tablist">
+          <button class="tab active" data-set-tab="paths">表格与路径</button>
+          <button class="tab" data-set-tab="returns">退货选项</button>
+          <button class="tab" data-set-tab="entry">录入规则</button>
+          <button class="tab" data-set-tab="ocr">识别与记忆</button>
+          <button class="tab" data-set-tab="month">月份与数据</button>
+        </div>
+
+        <div class="grid-settings set-pane" data-set-pane="paths">
+          <div class="panel">
+            <h2>表格路径</h2>
+            <label class="field field-file"><span>商品档案</span>
+              <div class="file-cell">
+                <input id="cfgProducts" />
+                <button type="button" class="ghost small pick" data-pick="file" data-target="cfgProducts" data-title="选择商品档案表格">选择</button>
+              </div>
+            </label>
+            <div class="row">
+              <label class="field"><span>档案表页</span><input id="cfgProductsSheet" /></label>
+              <label class="field narrow"><span>表头行</span><input id="cfgProductsHeader" type="number" /></label>
+            </div>
+            <div class="row">
+              <label class="field narrow"><span>条码列</span><input id="cfgProductsBarcode" /></label>
+              <label class="field narrow"><span>名称列</span><input id="cfgProductsName" /></label>
+              <label class="field narrow"><span>价格列</span><input id="cfgProductsPrice" /></label>
+            </div>
+            <div class="divider dashed"></div>
+            <label class="field field-file"><span>其他物品库存销量表</span>
+              <div class="file-cell">
+                <input id="cfgOtherPath" />
+                <button type="button" class="ghost small pick" data-pick="file" data-target="cfgOtherPath" data-title="选择其他物品库存销量表">选择</button>
+              </div>
+            </label>
+            <label class="field"><span title="{month} 为月份占位符">表页命名规则</span><input id="cfgOtherSheet" /></label>
+            <div class="divider dashed"></div>
+            <label class="field field-file"><span>香烟每日销售记录表</span>
+              <div class="file-cell">
+                <input id="cfgCigPath" />
+                <button type="button" class="ghost small pick" data-pick="file" data-target="cfgCigPath" data-title="选择香烟每日销售记录表">选择</button>
+              </div>
+            </label>
+            <label class="field"><span>表页命名规则</span><input id="cfgCigSheet" /></label>
+            <div class="divider dashed"></div>
+            <label class="field field-file"><span>退货明细模板</span>
+              <div class="file-cell">
+                <input id="cfgReturnTpl" />
+                <button type="button" class="ghost small pick" data-pick="file" data-target="cfgReturnTpl" data-title="选择退货明细模板">选择</button>
+              </div>
+            </label>
+            <label class="field field-file"><span>退货明细输出目录</span>
+              <div class="file-cell">
+                <input id="cfgReturnDir" />
+                <button type="button" class="ghost small pick" data-pick="dir" data-target="cfgReturnDir" data-title="选择退货明细输出目录">选择</button>
+              </div>
+            </label>
+            <label class="field"><span>退货文件名规则</span><input id="cfgReturnName" /></label>
+          </div>
+        </div>
+
+        <div class="grid-settings set-pane" data-set-pane="returns" hidden>
+            <div class="panel">
+              <div class="panel-head">
+                <h2>退货原因</h2>
+                <span class="tiny" id="reasonCount">0 项</span>
+              </div>
+              <div class="chips" id="chipsReasons"></div>
+              <div class="le-add">
+                <input id="newReason" type="text" placeholder="输入新原因，回车加入" />
+                <button class="ghost small" id="addReason">加入</button>
+              </div>
+              <p class="tiny">这里的内容就是「每日退货」里原因下拉框的选项，增删即时生效。</p>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2>退货区域</h2>
+                <span class="tiny" id="regionCount">0 项</span>
+              </div>
+              <div class="chips" id="chipsRegions"></div>
+              <div class="le-add">
+                <input id="newRegion" type="text" placeholder="输入新区域，回车加入" />
+                <button class="ghost small" id="addRegion">加入</button>
+                <button class="link" id="fillKnownRegions" title="把退货表里用过的区域补进来">从历史补全</button>
+              </div>
+              <p class="tiny">「每日退货」里区域下拉框的选项；点「从历史补全」会读已有退货表里出现过的区域。</p>
+            </div>
+        </div>
+
+        <div class="grid-settings set-pane" data-set-pane="entry" hidden>
+            <div class="panel">
+              <h2>写入规则</h2>
+              <label class="field">
+                <span>销量符号</span>
+                <select id="cfgSign">
+                  <option value="-1">记为负数（-3，与历史表一致）</option>
+                  <option value="1">记为正数（3）</option>
+                </select>
+              </label>
+              <p class="tiny">入库一律记为正数。同一天重复提交同一商品会自动累加。</p>
+              <label class="field"><span>活动海报输出格式</span><input id="cfgActivityTemplate" /></label>
+              <p class="tiny">占位符：{name} 商品名称 · {price} 价格 · {unit} 单位（如 元/斤）；空的价格/单位会自动省略。</p>
+            </div>
+        </div>
+
+        <div class="grid-settings set-pane" data-set-pane="ocr" hidden>
+            <div class="panel">
+              <div class="panel-head">
+                <h2>OCR 纠错记忆</h2>
+                <span class="tiny" id="ocrMemCount">0 条</span>
+              </div>
+              <p class="tiny">在「每日活动」里手改过的条目会被记下来：下次识别出同样的原文，自动改好并标「已纠正」。价格会变的活动，只记住名称和单位。</p>
+              <div class="mem-list" id="ocrMemList"></div>
+              <div class="row">
+                <button class="ghost" id="ocrMemClear">清空记忆</button>
+                <button class="link" id="ocrMemRefresh">刷新</button>
+              </div>
+            </div>
+        </div>
+
+        <div class="grid-settings set-pane" data-set-pane="month" hidden>
+            <div class="panel">
+              <h2>月份表页</h2>
+              <p class="tiny">每月初缺新表页时，可复制上月表页生成：清空日期列、结转上期库存。</p>
+              <div class="row">
+                <label class="field narrow"><span>月份</span><input id="cfgMonth" type="number" min="1" max="12" /></label>
+              </div>
+              <div class="row">
+                <button class="ghost" data-make-month="other">生成其他物品表页</button>
+                <button class="ghost" data-make-month="cigarette">生成香烟表页</button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <h2>数据与备份</h2>
+              <div class="row">
+                <button class="ghost" id="revealData">打开数据目录</button>
+                <button class="ghost" id="revealBackup">打开备份目录</button>
+                <button class="ghost" id="revealDesktop">打开桌面</button>
+              </div>
+              <p class="tiny">每次写入前都会自动备份原表格，备份目录保留最近 40 份。</p>
+            </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ============ 首次引导 ============ -->
+  <div class="onboard" id="onboard" hidden>
+    <div class="ob-card" role="dialog" aria-modal="true" aria-labelledby="obTitle">
+      <header class="ob-head">
+        <div class="eyebrow"><b>00</b> 上手</div>
+        <h1 id="obTitle">先把这几张表认下来</h1>
+        <p class="ob-sub">四个 Excel 和一个输出文件夹，选完就能开始记帐。表页名、列号这些细节不用现在管，以后在「设置」里随时能改。</p>
+      </header>
+
+      <div class="ob-list">
+        <div class="ob-row" data-ob-key="products">
+          <span class="ob-idx">01</span>
+          <div class="ob-main">
+            <div class="ob-name">商品档案<span class="ob-tag">必需</span></div>
+            <div class="ob-val" id="obValProducts">未选择</div>
+          </div>
+          <button class="ghost small" data-ob-pick="products">选择文件</button>
+        </div>
+        <div class="ob-row" data-ob-key="other">
+          <span class="ob-idx">02</span>
+          <div class="ob-main">
+            <div class="ob-name">其他物品库存销量表</div>
+            <div class="ob-val" id="obValOther">未选择</div>
+          </div>
+          <button class="ghost small" data-ob-pick="other">选择文件</button>
+        </div>
+        <div class="ob-row" data-ob-key="cigarette">
+          <span class="ob-idx">03</span>
+          <div class="ob-main">
+            <div class="ob-name">香烟每日销售记录表</div>
+            <div class="ob-val" id="obValCig">未选择</div>
+          </div>
+          <button class="ghost small" data-ob-pick="cigarette">选择文件</button>
+        </div>
+        <div class="ob-row" data-ob-key="template">
+          <span class="ob-idx">04</span>
+          <div class="ob-main">
+            <div class="ob-name">退货明细模板</div>
+            <div class="ob-val" id="obValTpl">未选择</div>
+          </div>
+          <button class="ghost small" data-ob-pick="template">选择文件</button>
+        </div>
+        <div class="ob-row" data-ob-key="outdir">
+          <span class="ob-idx">05</span>
+          <div class="ob-main">
+            <div class="ob-name">退货明细输出目录</div>
+            <div class="ob-val" id="obValDir">未选择</div>
+          </div>
+          <button class="ghost small" data-ob-pick="outdir">选择文件夹</button>
+        </div>
+      </div>
+
+      <div class="ob-build" id="obBuild" hidden>
+        <span class="ob-build-txt">商品库还是空的（0 条），从商品档案建一次库，搜索才能用。</span>
+        <button class="ghost small" id="obBuildBtn">按商品档案建库</button>
+      </div>
+
+      <footer class="ob-foot">
+        <span class="tiny" id="obTip">选完点「开始使用」；也可以先跳过，表格随时能在设置里补齐。</span>
+        <div class="ob-actions">
+          <button class="link" id="obLater">稍后再说</button>
+          <button class="primary" id="obDone">开始使用</button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- ============ 使用指引 ============ -->
+  <div class="tour" id="tour" hidden>
+    <div class="tour-hole" id="tourHole" hidden></div>
+    <div class="tour-card" id="tourCard" role="dialog" aria-live="polite">
+      <div class="tour-top">
+        <span class="tour-step" id="tourStep">01 / 15</span>
+        <button class="link" id="tourSkip">跳过</button>
+      </div>
+      <h2 id="tourTitle">--</h2>
+      <p id="tourBody">--</p>
+      <div class="tour-foot">
+        <button class="ghost small" id="tourPrev">上一步</button>
+        <button class="primary small" id="tourNext">下一步</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-wrap" id="toastWrap"></div>
+  <script src="/static/vendor/gsap.min.js?v=20261223u"></script>
+  <script src="/static/app.js?v=20261223u"></script>
+</body>
+</html>

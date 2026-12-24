@@ -1,0 +1,18 @@
+# 运行环境
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# 本机数据：商品库、备份、上传的临时图片、配置（里面的表格路径是本机路径）
+data/
+
+# 杂项
+*.log
+*.tmp
+Thumbs.db
+.DS_Store
+
+# 旧的 sha1 仓库备份（临时）
+.git-sha1-backup/
+
