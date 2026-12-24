@@ -12,7 +12,5 @@ data/
 *.tmp
 Thumbs.db
 .DS_Store
-
-# 旧的 sha1 仓库备份（临时）
-.git-sha1-backup/
+crash-*.txt
 
