@@ -104,7 +104,52 @@ def detect_layout(ws) -> Layout:
                 break
         if layout.total_row:
             break
+
+    _guess_barcode_col(ws, layout)
     return layout
+
+
+BARCODE_RE = re.compile(r"^\d{8,14}$")
+
+
+def _guess_barcode_col(ws, layout: Layout) -> None:
+    """表头里没写“条码”时按数据猜一列。
+
+    有的表（比如香烟每日销售记录表）把条码放在第二列但表头不写标题，
+    结果整列条码都读不到，界面上只能显示“—”。这里看数据区：
+    某列多数格子是 8–14 位纯数字，就认为它是条码列。
+    """
+    if layout.barcode_col:
+        return
+    last = layout.last_data_row
+    if last < layout.first_data_row:
+        # 没有合计行、认不出数据区时，退化成从表头下面往下看 30 行
+        last = min((ws.max_row or layout.first_data_row), layout.first_data_row + 29)
+    skip = {layout.name_col, layout.stock_col, layout.remain_col, layout.actual_col, layout.note_col}
+    for cols in layout.dates.values():
+        skip |= set(cols.values())
+    right = max(layout.last_date_col or 0, max((c for c in skip if c), default=0), 1)
+    rows = range(layout.first_data_row, min(last, layout.first_data_row + 29) + 1)
+
+    best_col, best_ratio = None, 0.0
+    for c in range(1, right + 1):
+        if c in skip:
+            continue
+        hit = seen = 0
+        for r in rows:
+            t = _text(ws.cell(row=r, column=c).value)
+            if not t:
+                continue
+            seen += 1
+            if BARCODE_RE.match(t):
+                hit += 1
+        if seen < 5:
+            continue
+        ratio = hit / seen
+        if ratio >= 0.6 and ratio > best_ratio:
+            best_col, best_ratio = c, ratio
+    if best_col:
+        layout.barcode_col = best_col
 
 
 def resolve_sheet(wb, pattern: str, month: int):
