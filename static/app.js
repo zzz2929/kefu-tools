@@ -97,11 +97,11 @@ function toast(message, kind = '', sub = '') {
   el.innerHTML = `<div>${escapeHtml(message)}</div>${sub ? `<small>${escapeHtml(sub)}</small>` : ''}`;
   $('#toastWrap').prepend(el); // 最新的压在最上面
   if (canAnimate()) {
-    G.from(el, { opacity: 0, y: -10, duration: 0.24, ease: 'power2.out' });
+    G.from(el, { opacity: 0, y: -8, scale: 0.985, duration: 0.22, ease: 'power2.out' });
   }
   setTimeout(() => {
     if (canAnimate()) {
-      G.to(el, { opacity: 0, y: -8, duration: 0.2, ease: 'power1.in', onComplete: () => el.remove() });
+      G.to(el, { opacity: 0, y: -6, duration: 0.18, ease: 'power1.in', onComplete: () => el.remove() });
     } else {
       el.remove();
     }
