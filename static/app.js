@@ -523,7 +523,9 @@ async function submitSales(allowAppend) {
   renderDraftSales();
   resetSalesComposer();
   $('#salesQty').value = '';
-  $('#salesSearch').focus();
+  const salesSearch = $('#salesSearch');
+  salesSearch.focus();
+  salesSearch.select(); // 全选上一件商品的码，直接打新码就覆盖，接着录下一条
 }
 
 /* ---------------- 待导出：每日销售 ---------------- */
