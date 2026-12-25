@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>商超 · 客服台每日工作台</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261225f" />
+  <link rel="stylesheet" href="/static/style.css?v=20261225g" />
 </head>
 <body>
   <div class="app">
@@ -109,7 +109,7 @@
 
             <div class="draft-box" id="salesDraftBox" hidden>
               <div class="draft-head">
-                <h2>待导出 <span class="pill" id="salesDraftCount">0</span></h2>
+                <h2>待导出 <span class="pill" id="salesDraftCount">0</span><span class="pill-sub" id="salesDraftQty" hidden></span></h2>
                 <div class="mini-row">
                   <button class="ghost small" id="salesDraftClear">清空</button>
                   <button class="primary" id="salesDraftCommit">写入表格</button>
@@ -203,7 +203,7 @@
 
             <div class="draft-box" id="returnDraftBox" hidden>
               <div class="draft-head">
-                <h2>待导出 <span class="pill" id="returnDraftCount">0</span></h2>
+                <h2>待导出 <span class="pill" id="returnDraftCount">0</span><span class="pill-sub" id="returnDraftQty" hidden></span></h2>
                 <div class="mini-row">
                   <button class="ghost small" id="returnDraftClear">清空</button>
                   <button class="primary" id="returnDraftCommit">写入退货明细</button>
@@ -566,7 +566,7 @@
   </div>
 
   <div class="toast-wrap" id="toastWrap"></div>
-  <script src="/static/vendor/gsap.min.js?v=20261225f"></script>
-  <script src="/static/app.js?v=20261225f"></script>
+  <script src="/static/vendor/gsap.min.js?v=20261225g"></script>
+  <script src="/static/app.js?v=20261225g"></script>
 </body>
 </html>

@@ -662,10 +662,33 @@ function draftIndexOf(el) {
   return item ? Number(item.dataset.idx) : -1;
 }
 
+/* 待导出标题旁：条数是「几种商品」，后面再挂一个总件数 */
+function qtySumOf(list) {
+  const s = (list || []).reduce((a, d) => a + (Number(d?.qty) || 0), 0);
+  return Math.round(s * 1000) / 1000;
+}
+
+function paintDraftQty() {
+  const paint = (sel, list) => {
+    const el = $(sel);
+    if (!el) return;
+    if (!list || !list.length) {
+      el.textContent = '';
+      el.hidden = true;
+      return;
+    }
+    el.textContent = `共 ${qtySumOf(list)} 件`;
+    el.hidden = false;
+  };
+  paint('#salesDraftQty', state.draftSales);
+  paint('#returnDraftQty', state.draftReturns);
+}
+
 function renderDraftSales(animate = true) {
   const box = $('#salesDraftBox');
   const list = $('#salesDraftList');
   $('#salesDraftCount').textContent = state.draftSales.length;
+  paintDraftQty();
   box.hidden = state.draftSales.length === 0;
   if (!state.draftSales.length) {
     list.innerHTML = '';
@@ -712,6 +735,7 @@ $('#salesDraftList').addEventListener('input', (e) => {
   const v = Number(el.value);
   if (!d || !Number.isFinite(v) || v === 0) return;
   d.qty = v;
+  paintDraftQty(); // 改了数量，标题旁的总件数跟着走
 });
 
 $('#salesDraftList').addEventListener('change', (e) => {
@@ -1082,6 +1106,7 @@ function renderDraftReturns(animate = true) {
   const list = $('#returnDraftList');
   const total = state.draftReturns.length;
   $('#returnDraftCount').textContent = total;
+  paintDraftQty();
   box.hidden = total === 0;
   if (!total) {
     list.innerHTML = '';
@@ -1153,6 +1178,7 @@ $('#returnDraftList').addEventListener('input', (e) => {
   d.amountManual = false;
   const amt = el.closest('.di-main')?.querySelector('input[data-edit="amount"]');
   if (amt) amt.value = d.amount.toFixed(2);
+  paintDraftQty(); // 改了数量，标题旁的总件数跟着走
 });
 
 /* 离开输入框 / 换下拉：只刷小计和分段，不重画整张清单（重画会把手里的输入框换掉） */
@@ -1182,6 +1208,7 @@ $('#returnDraftList').addEventListener('change', (e) => {
     }
     return;
   }
+  if (field === 'qty' || field === 'price' || field === 'amount') paintDraftQty();
   refreshReturnSums();
 });
 
