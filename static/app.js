@@ -1049,7 +1049,9 @@ async function submitReturn() {
   $('#returnQty').value = '';
   $('#returnPrice').value = '';
   $('#returnAmount').value = '';
-  $('#returnSearch').focus();
+  const search = $('#returnSearch');
+  search.focus();
+  search.select(); // 全选上一件商品的码，直接打新码就覆盖，接着录下一条
   toast(`已加入待导出（${state.draftReturns.length} 条）`, 'ok', '核对完点「写入退货明细」');
 }
 
