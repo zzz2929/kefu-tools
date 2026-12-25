@@ -232,6 +232,32 @@ def import_products(payload: dict = Body(default={})) -> dict:
         return JSONResponse(status_code=400, content={"ok": False, "error": str(e)})
 
 
+@app.get("/api/products/custom")
+def custom_products(q: str = "", limit: int = 200) -> dict:
+    items = database.list_custom_products(q, limit=limit)
+    return {"items": items, "count": database.count_custom_products(), "query": q}
+
+
+@app.post("/api/products/custom")
+def add_custom_product(payload: dict = Body(default={})) -> dict:
+    try:
+        item = database.add_custom_product(
+            barcode=payload.get("barcode"), name=payload.get("name"), price=payload.get("price")
+        )
+        return {"ok": True, "item": item, "count": database.count_custom_products()}
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse(status_code=400, content={"ok": False, "error": str(e)})
+
+
+@app.delete("/api/products/custom/{pid}")
+def delete_custom_product(pid: int) -> dict:
+    try:
+        ok = database.delete_custom_product(pid)
+        return {"ok": ok, "count": database.count_custom_products()}
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse(status_code=400, content={"ok": False, "error": str(e)})
+
+
 @app.post("/api/ocr")
 async def ocr(file: UploadFile = File(...)) -> dict:
     ensure_dirs()

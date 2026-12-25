@@ -400,6 +400,32 @@ button { font-family: inherit; cursor: pointer; }
 .badge.ok { border-color: rgba(47, 81, 69, .35); color: var(--green); background: rgba(47, 81, 69, .06); }
 .badge.warn { border-color: rgba(169, 118, 26, .45); color: var(--amber); background: var(--amber-soft); }
 
+/* 自建商品：搜不到时就地补一件，单独一块，不进档案表 */
+.quick-add {
+  margin: 4px 0 14px;
+  padding: 13px 14px 12px 16px;
+  background: var(--paper);
+  border: 1px solid var(--rule-2);
+  border-left: 3px solid var(--amber);
+}
+.quick-add .qa-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, .75fr);
+  gap: 12px;
+}
+.quick-add .qa-field {
+  display: flex; flex-direction: column; gap: 4px;
+  font-size: 11px; letter-spacing: .03em; color: var(--muted);
+}
+.quick-add .qa-field input { width: 100%; min-width: 0; }
+.quick-add .qa-actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+.quick-add .tiny { margin: 9px 0 0; }
+.custom-hint { margin: 0 0 12px; }
+.empty [data-quick-add] { margin-top: 12px; }
+@media (max-width: 720px) {
+  .quick-add .qa-grid { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+}
+
 .list-sep {
   margin: 14px 0 6px;
   padding-top: 10px;

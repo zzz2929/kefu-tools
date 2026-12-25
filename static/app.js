@@ -213,7 +213,10 @@ function switchView(name) {
     setTimeout(() => $('#returnSearch').focus(), 60);
   }
   if (name === 'activity') setTimeout(() => ($('#activityTemplate').value = state.actTemplate), 30);
-  if (name === 'products') loadSheetRows();
+  if (name === 'products') {
+    loadSheetRows();
+    loadCustomProducts(); // 自建商品跟表格切换无关，各走各的
+  }
   if (name === 'settings') {
     fillSettings();
     switchSetTab(state.setTab || 'paths');
@@ -386,7 +389,11 @@ function renderSalesResults() {
     return;
   }
   if (!state.results.length && !state.extra.length) {
-    box.innerHTML = `<div class="empty">本表和商品档案里都没有匹配的商品</div>`;
+    box.innerHTML = `<div class="empty">
+        <div>本表和商品档案里都没有匹配的商品</div>
+        <button class="ghost small" data-quick-add="sales" data-q="${escapeHtml(q)}">＋ 把「${escapeHtml(q)}」加进商品库</button>
+      </div>`;
+    bindEmptyQuickAdd(box, 'sales');
     return;
   }
   const rowHtml = (it, i, isExtra) => {
@@ -398,6 +405,7 @@ function renderSalesResults() {
           <div class="result-sub">
             <span>${escapeHtml(it.barcode || '无条码')}</span>
             ${tables}
+            ${it.custom ? '<span class="badge warn">自建</span>' : ''}
             ${isExtra ? '<span class="badge warn">不在本表</span>' : ''}
           </div>
         </div>
@@ -964,7 +972,11 @@ function renderReturnResults() {
     return;
   }
   if (!state.rResults.length) {
-    box.innerHTML = '<div class="empty">没有匹配的商品（可先在「商品资料」重建库）</div>';
+    box.innerHTML = `<div class="empty">
+        <div>没有匹配的商品</div>
+        <button class="ghost small" data-quick-add="return" data-q="${escapeHtml(q)}">＋ 把「${escapeHtml(q)}」加进商品库</button>
+      </div>`;
+    bindEmptyQuickAdd(box, 'return');
     return;
   }
   box.innerHTML = state.rResults
@@ -974,7 +986,7 @@ function renderReturnResults() {
       <div class="result-item ${i === state.rActive ? 'active' : ''}" data-index="${i}">
         <div>
           <div class="result-name">${escapeHtml(it.name)}</div>
-          <div class="result-sub"><span>${escapeHtml(it.barcode || '无条码')}</span>${tables}</div>
+          <div class="result-sub"><span>${escapeHtml(it.barcode || '无条码')}</span>${tables}${it.custom ? '<span class="badge warn">自建</span>' : ''}</div>
         </div>
         <div class="result-price">${it.price == null ? '' : formatMoney(it.price)}</div>
       </div>`;
@@ -1644,6 +1656,161 @@ $('#activitySaveTemplate').addEventListener('click', async () => {
   if (res) toast('已保存输出格式', 'ok', state.actTemplate);
 });
 
+/* ---------------- 自建商品：搜不到时自己补一件（不进档案表） ---------------- */
+function quickAddHtml(scope, prefill = {}) {
+  return `
+  <form class="quick-add" data-scope="${scope}" autocomplete="off">
+    <div class="qa-grid">
+      <label class="qa-field">商品名称
+        <input name="name" maxlength="60" required value="${escapeHtml(prefill.name || '')}" placeholder="比如：散装花生">
+      </label>
+      <label class="qa-field">条码（可空）
+        <input name="barcode" maxlength="40" value="${escapeHtml(prefill.barcode || '')}" placeholder="没有就空着">
+      </label>
+      <label class="qa-field">零售价
+        <input name="price" type="number" step="0.01" min="0" placeholder="0.00">
+      </label>
+    </div>
+    <div class="qa-actions">
+      <button type="submit" class="primary small">保存并选中</button>
+      <button type="button" class="ghost small" data-qa-cancel>取消</button>
+    </div>
+    <p class="tiny">自建商品只存在本机库里，不写回商品档案表格，换表也在。</p>
+  </form>`;
+}
+
+async function saveQuickAdd(form) {
+  const scope = form.dataset.scope;
+  const fd = new FormData(form);
+  const payload = {
+    name: String(fd.get('name') || '').trim(),
+    barcode: String(fd.get('barcode') || '').trim(),
+    price: String(fd.get('price') || '').trim(),
+  };
+  if (!payload.name) {
+    toast('先填商品名称', 'err');
+    form.querySelector('input[name="name"]')?.focus();
+    return;
+  }
+  const btn = form.querySelector('button[type="submit"]');
+  btn.disabled = true;
+  btn.textContent = '保存中…';
+  const res = await api('/api/products/custom', { method: 'POST', body: JSON.stringify(payload) });
+  btn.disabled = false;
+  btn.textContent = '保存并选中';
+  if (!res || !res.ok) {
+    toast('没能加进商品库', 'err', res?.error || '');
+    return;
+  }
+  const item = res.item;
+  toast(`已加进商品库：${item.name}`, 'ok', '不写回档案表 · 换表也在');
+  if (scope === 'sales') {
+    $('#salesSearch').value = item.name;
+    await doSalesSearch(item.name);
+    pickByItem(item, 'sales');
+  } else if (scope === 'return') {
+    $('#returnSearch').value = item.name;
+    await doReturnSearch(item.name);
+    pickByItem(item, 'return');
+  } else {
+    form.remove();
+    await loadCustomProducts();
+  }
+}
+
+function bindQuickAdd(box) {
+  const form = box.querySelector('form.quick-add');
+  if (!form) return;
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveQuickAdd(form);
+  });
+  form.querySelector('[data-qa-cancel]')?.addEventListener('click', () => {
+    const scope = form.dataset.scope;
+    if (scope === 'sales') renderSalesResults();
+    else if (scope === 'return') renderReturnResults();
+    else {
+      form.remove();
+      loadCustomProducts();
+    }
+  });
+}
+
+/* 空结果里放一个「把这段字加进商品库」的按钮，点开就地填表 */
+function bindEmptyQuickAdd(box, scope) {
+  const btn = box.querySelector('[data-quick-add]');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    const q = btn.dataset.q || '';
+    const digits = /^[\d\s-]{4,}$/.test(q);
+    box.innerHTML = quickAddHtml(scope, { name: digits ? '' : q, barcode: digits ? q.trim() : '' });
+    const form = box.querySelector('form.quick-add');
+    bindQuickAdd(box);
+    (form.querySelector('input[name="name"]:not([value=""])') || form.querySelector('input[name="name"]'))?.focus();
+  });
+}
+
+/* 存完自动选中刚加的那件（先在当前表内结果里找，再找「不在本表」那批） */
+function pickByItem(item, scope) {
+  const same = (a) => a && a.name === item.name && (a.barcode || '') === (item.barcode || '');
+  if (scope === 'sales') {
+    let i = state.results.findIndex(same);
+    if (i >= 0) return chooseSalesProduct(i, false);
+    i = state.extra.findIndex(same);
+    if (i >= 0) return chooseSalesProduct(i, true);
+  } else {
+    const i = state.rResults.findIndex(same);
+    if (i >= 0) chooseReturnProduct(i);
+  }
+}
+
+async function loadCustomProducts() {
+  const body = $('#customTable tbody');
+  if (!body) return;
+  const res = await api('/api/products/custom');
+  const items = res?.items || [];
+  const pill = $('#customCount');
+  if (pill) pill.textContent = `${items.length} 条`;
+  body.innerHTML = items.length
+    ? items
+        .map(
+          (it) => `<tr>
+        <td>${escapeHtml(it.name)}</td>
+        <td>${escapeHtml(it.barcode || '—')}</td>
+        <td class="num">${it.price == null ? '—' : formatMoney(it.price)}</td>
+        <td class="tiny">${escapeHtml(it.created_at || '')}</td>
+        <td class="ta-r"><button class="ghost small" data-del-custom="${it.id}">删除</button></td>
+      </tr>`
+        )
+        .join('')
+    : '<tr><td colspan="5" class="empty small">还没有自建商品；在销售或退货页搜不到商品时，直接在那里加</td></tr>';
+  $$('[data-del-custom]', body).forEach((b) =>
+    b.addEventListener('click', async () => {
+      const name = b.closest('tr')?.querySelector('td')?.textContent || '这条';
+      if (!window.confirm(`从自建商品里删掉「${name}」？`)) return;
+      const r = await api(`/api/products/custom/${b.dataset.delCustom}`, { method: 'DELETE' });
+      if (r?.ok) {
+        toast('已从自建商品里删掉', '', name);
+        await loadCustomProducts();
+      } else {
+        toast('删除失败', 'err', r?.error || '');
+      }
+    })
+  );
+}
+
+$('#addCustomBtn')?.addEventListener('click', () => {
+  const slot = $('#customAddSlot');
+  if (!slot) return;
+  if (slot.querySelector('form.quick-add')) {
+    slot.querySelector('input[name="name"]')?.focus();
+    return;
+  }
+  slot.innerHTML = quickAddHtml('products');
+  bindQuickAdd(slot);
+  slot.querySelector('input[name="name"]')?.focus();
+});
+
 /* ---------------- 商品资料 ---------------- */
 let productTimer = null;
 $('#productSearch').addEventListener('input', (e) => {
@@ -1657,10 +1824,15 @@ $('#productSearch').addEventListener('input', (e) => {
     const res = await api(`/api/products?q=${encodeURIComponent(q)}&limit=60`);
     const rows = (res?.items || []).map(
       (it) => `<tr>
-        <td>${escapeHtml(it.name)}</td>
+        <td>${escapeHtml(it.name)}${it.custom ? ' <span class="badge warn">自建</span>' : ''}</td>
         <td>${escapeHtml(it.barcode || '—')}</td>
         <td class="num">${it.price == null ? '—' : formatMoney(it.price)}</td>
-        <td>${(it.in_tables || []).map((k) => `<span class="badge ok">${escapeHtml(shortLabel(k))}</span>`).join(' ') || '<span class="tiny">不在销售表</span>'}</td>
+        <td>${
+          it.custom
+            ? '<span class="tiny">自建商品（不在档案表）</span>'
+            : (it.in_tables || []).map((k) => `<span class="badge ok">${escapeHtml(shortLabel(k))}</span>`).join(' ') ||
+              '<span class="tiny">不在销售表</span>'
+        }</td>
       </tr>`
     );
     $('#productTable tbody').innerHTML =

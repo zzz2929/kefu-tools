@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>商超 · 客服台每日工作台</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261225j" />
+  <link rel="stylesheet" href="/static/style.css?v=20261225k" />
 </head>
 <body>
   <div class="app">
@@ -344,6 +344,25 @@
             </table>
           </div>
         </div>
+
+        <div class="panel" id="customPanel">
+          <div class="panel-head">
+            <h2>自建商品 <span class="pill" id="customCount">0 条</span></h2>
+            <div class="mini-row">
+              <button class="ghost small" id="addCustomBtn">＋ 自己加一件</button>
+            </div>
+          </div>
+          <p class="tiny custom-hint">搜不到的商品补在这里：只存本机库，不写回商品档案表格，换表也不受影响。</p>
+          <div id="customAddSlot"></div>
+          <div class="table-wrap">
+            <table class="data-table" id="customTable">
+              <thead>
+                <tr><th>商品名称</th><th>条码</th><th class="ta-r">零售价</th><th>加入时间</th><th></th></tr>
+              </thead>
+              <tbody><tr><td colspan="5" class="empty small">还没有自建商品</td></tr></tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
       <!-- ============ 设置 ============ -->
@@ -566,7 +585,7 @@
   </div>
 
   <div class="toast-wrap" id="toastWrap"></div>
-  <script src="/static/vendor/gsap.min.js?v=20261225j"></script>
-  <script src="/static/app.js?v=20261225j"></script>
+  <script src="/static/vendor/gsap.min.js?v=20261225k"></script>
+  <script src="/static/app.js?v=20261225k"></script>
 </body>
 </html>

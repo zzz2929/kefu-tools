@@ -29,6 +29,16 @@ def init_db() -> None:
                 seq     INTEGER
             );
             CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
+            /* 自己加的商品单独一张表：重建库（DELETE FROM products）不会动它，
+               也不写回商品档案表格 */
+            CREATE TABLE IF NOT EXISTS custom_products (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                barcode    TEXT,
+                name       TEXT NOT NULL,
+                price      REAL,
+                created_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_custom_name ON custom_products(name);
             CREATE TABLE IF NOT EXISTS meta (
                 barcode   TEXT PRIMARY KEY,
                 region    TEXT,
@@ -130,6 +140,87 @@ def count_products() -> int:
             return 0
 
 
+def count_custom_products() -> int:
+    with _connect() as conn:
+        try:
+            return int(conn.execute("SELECT COUNT(*) FROM custom_products").fetchone()[0])
+        except sqlite3.Error:
+            return 0
+
+
+def _custom_row(r: sqlite3.Row) -> dict:
+    return {
+        "id": r["id"],
+        "barcode": r["barcode"] or "",
+        "name": r["name"],
+        "price": r["price"],
+        "custom": True,
+        "created_at": r["created_at"],
+    }
+
+
+def add_custom_product(barcode: Any = "", name: Any = "", price: Any = None) -> dict:
+    """自己加一件商品：不写回档案表，重建库也不会清掉。"""
+    nm = str(name or "").strip()
+    if not nm:
+        raise ValueError("商品名称不能为空")
+    bc = norm_barcode(barcode)
+    try:
+        pr = float(price) if price not in (None, "") else None
+    except (TypeError, ValueError):
+        pr = None
+    if pr is not None and pr < 0:
+        raise ValueError("零售价不能是负数")
+    if len(nm) > 60:
+        raise ValueError("商品名称太长了（60 字以内）")
+    if bc and len(bc) > 40:
+        raise ValueError("条码太长了")
+    with _connect() as conn:
+        dup = None
+        if bc:
+            dup = conn.execute(
+                "SELECT id FROM products WHERE barcode=?", (bc,)
+            ).fetchone()
+            if dup is None:
+                dup = conn.execute(
+                    "SELECT id FROM custom_products WHERE barcode=?", (bc,)
+                ).fetchone()
+        if dup is None:
+            dup = conn.execute(
+                "SELECT id FROM custom_products WHERE name=? AND COALESCE(barcode,'')=?",
+                (nm, bc),
+            ).fetchone()
+        if dup is not None:
+            raise ValueError(f"「{nm}」已经在库里了，直接搜它就行")
+        cur = conn.execute(
+            "INSERT INTO custom_products(barcode,name,price,created_at) "
+            "VALUES(?,?,?,datetime('now','localtime'))",
+            (bc or None, nm, pr),
+        )
+        row = conn.execute("SELECT * FROM custom_products WHERE id=?", (cur.lastrowid,)).fetchone()
+    return _custom_row(row)
+
+
+def delete_custom_product(pid: int) -> bool:
+    with _connect() as conn:
+        cur = conn.execute("DELETE FROM custom_products WHERE id=?", (int(pid),))
+        return cur.rowcount > 0
+
+
+def list_custom_products(q: str = "", limit: int = 200) -> list[dict]:
+    like = f"%{(q or '').strip()}%"
+    with _connect() as conn:
+        try:
+            rows = conn.execute(
+                "SELECT * FROM custom_products WHERE name LIKE ? OR COALESCE(barcode,'') LIKE ? "
+                "ORDER BY id DESC LIMIT ?",
+                (like, like, int(limit)),
+            ).fetchall()
+        except sqlite3.Error:
+            return []
+    return [_custom_row(r) for r in rows]
+
+
 def search_products(query: str, limit: int = 20, table_members: dict[str, set[str]] | None = None) -> list[dict]:
     q = (query or "").strip()
     if not q:
@@ -167,6 +258,28 @@ def search_products(query: str, limit: int = 20, table_members: dict[str, set[st
                 metas[m["barcode"]] = {"region": m["region"], "reason": m["reason"]}
         except sqlite3.Error:
             pass
+        try:
+            custom_rows = conn.execute(
+                """
+                SELECT id, barcode, name, price, created_at,
+                       CASE
+                         WHEN barcode = :q THEN 0
+                         WHEN barcode LIKE :suffix THEN 1
+                         WHEN name = :q THEN 2
+                         WHEN name LIKE :prefix THEN 3
+                         WHEN name LIKE :any THEN 4
+                         WHEN COALESCE(barcode,'') LIKE :any THEN 5
+                         ELSE 6
+                       END AS rank
+                FROM custom_products
+                WHERE name LIKE :any OR COALESCE(barcode,'') LIKE :any
+                ORDER BY rank ASC, LENGTH(name) ASC, id DESC
+                LIMIT :limit
+                """,
+                {"q": q, "suffix": like_suffix, "prefix": like_prefix, "any": like_any, "limit": limit},
+            ).fetchall()
+        except sqlite3.Error:
+            custom_rows = []
 
     out = []
     for r in rows:
@@ -174,12 +287,37 @@ def search_products(query: str, limit: int = 20, table_members: dict[str, set[st
             "barcode": r["barcode"],
             "name": r["name"],
             "price": r["price"],
+            "rank": r["rank"],
             "meta": metas.get(r["barcode"], {}),
         }
         if table_members:
             item["in_tables"] = [k for k, v in table_members.items() if r["barcode"] in v]
         out.append(item)
-    return out
+
+    # 自己加的商品排在档案后面；条码撞了就以档案为准（档案是底档）
+    seen = {r["barcode"] for r in rows if r["barcode"]}
+    for r in custom_rows:
+        if r["barcode"] and r["barcode"] in seen:
+            continue
+        item = {
+            "id": r["id"],
+            "barcode": r["barcode"] or "",
+            "name": r["name"],
+            "price": r["price"],
+            "custom": True,
+            "rank": r["rank"] + 10,  # 同名同时，档案在前
+            "meta": {},
+        }
+        if table_members:
+            item["in_tables"] = [
+                k for k, v in table_members.items() if r["barcode"] and r["barcode"] in v
+            ]
+        out.append(item)
+
+    out.sort(key=lambda it: (it["rank"], 1 if it.get("custom") else 0, len(it["name"])))
+    for it in out:
+        it.pop("rank", None)
+    return out[:limit]
 
 
 def remember_meta(barcode: str, region: str | None = None, reason: str | None = None) -> None:
