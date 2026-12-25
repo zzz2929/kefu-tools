@@ -538,11 +538,121 @@ function tableOptions(selected) {
     .join('');
 }
 
-function optionList(values, current, placeholder) {
-  const opts = (values || []).map(
+/* 下拉最后一项：选项里没有的，可以当场输入并存进选项列表 */
+const NEW_OPT = '__new__';
+const NEW_LABEL = { reasons: '退货原因', regions: '退货区域' };
+
+function optionList(values, current, placeholder, allowNew = false) {
+  const list = (values || []).map((v) => String(v ?? ''));
+  const opts = list.map(
     (v) => `<option value="${escapeHtml(v)}"${v === current ? ' selected' : ''}>${escapeHtml(v)}</option>`
   );
-  return `<option value=""${current ? '' : ' selected'}>${escapeHtml(placeholder)}</option>${opts.join('')}`;
+  // 旧数据里的值后来从列表删掉了：也让它显示出来，别让下拉框空转
+  const keep = current && current !== NEW_OPT && !list.includes(current)
+    ? `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}（不在列表里）</option>`
+    : '';
+  const extra = allowNew ? `<option value="${NEW_OPT}">＋ 新增一项…</option>` : '';
+  return `<option value=""${current && current !== NEW_OPT ? '' : ' selected'}>${escapeHtml(placeholder)}</option>${keep}${opts.join('')}${extra}`;
+}
+
+/* 把新填的值追加进 config 里的选项列表（已存在就什么都不做） */
+async function ensureListValue(kind, value) {
+  const v = String(value || '').trim();
+  if (!v) return false;
+  const cur = Array.isArray(state.data?.returns?.[kind]) ? [...state.data.returns[kind]] : [];
+  if (cur.includes(v)) return true;
+  cur.push(v);
+  const res = await api('/api/config', {
+    method: 'POST',
+    body: JSON.stringify({ returns: { [kind]: cur } }),
+  });
+  if (!res || res.error) {
+    toast('新选项没能保存', 'err', res?.error || '');
+    return false;
+  }
+  await loadState(); // 刷新选项列表（录入区下拉会一起重建）
+  return true;
+}
+
+/* 上次真正选中的值（change 事件里 value 已经是 __new__，取不到旧值） */
+const lastPick = new WeakMap();
+function rememberPick(select, value) {
+  if (value && value !== NEW_OPT) lastPick.set(select, value);
+}
+function prevPick(select) {
+  const v = lastPick.get(select);
+  if (v && v !== NEW_OPT) return v;
+  const first = [...select.options].map((o) => o.value).find((x) => x && x !== NEW_OPT);
+  return first || '';
+}
+
+/* 在下拉旁边就地变出一个输入框：回车保存进列表，Esc 取消 */
+async function askNewListValue(select, kind, onPicked) {
+  if (select.dataset.newing === '1') return;
+  select.dataset.newing = '1';
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = select.classList.contains('di-sel') ? 'di-new' : 'new-value';
+  input.placeholder = `新${NEW_LABEL[kind]}，回车保存`;
+  input.maxLength = 30;
+  select.hidden = true;
+  select.after(input);
+  input.focus();
+  let done = false;
+  let busy = false;
+  const close = () => {
+    done = true;
+    input.remove();
+    select.hidden = false;
+    delete select.dataset.newing;
+  };
+  const cancel = () => {
+    if (done) return;
+    close();
+    select.value = prevPick(select); // 回到上次选中的那一项，别留空
+  };
+  const commit = async () => {
+    if (done || busy) return;
+    const v = input.value.trim();
+    if (!v) {
+      cancel();
+      return;
+    }
+    busy = true;
+    const ok = await ensureListValue(kind, v);
+    busy = false;
+    if (!ok) {
+      input.focus();
+      return;
+    }
+    close();
+    onPicked(v, select);
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation(); // 别让全局回车把这条直接提交了
+      commit();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation(); // 只撤销这次输入，不连带关掉整张录入表单
+      cancel();
+    }
+  });
+  input.addEventListener('blur', () => commit());
+}
+
+/* 表单被关掉/重开时，把还挂着的临时输入框收掉，别把下拉留在隐藏状态 */
+function dropPendingNewInputs(scope) {
+  $$('.new-value', scope).forEach((inp) => {
+    const sel = inp.previousElementSibling;
+    inp.remove();
+    if (sel && sel.tagName === 'SELECT') {
+      sel.hidden = false;
+      if (sel.value === NEW_OPT) sel.selectedIndex = 0; // 别把「＋ 新增一项…」留在那儿
+      delete sel.dataset.newing;
+    }
+  });
 }
 
 function draftIndexOf(el) {
@@ -722,16 +832,50 @@ $('#salesDate').addEventListener('change', async (e) => {
 });
 
 /* ---------------- 每日退货 ---------------- */
+/* 录入区的下拉：不设空值，默认选第一项（和以前一致），末尾挂「＋ 新增一项…」 */
+function composerOptions(values, current) {
+  const list = (values || []).map((v) => String(v ?? ''));
+  const sel = current && list.includes(current) ? current : list[0] || '';
+  const opts = list.map(
+    (v) => `<option value="${escapeHtml(v)}"${v === sel ? ' selected' : ''}>${escapeHtml(v)}</option>`
+  );
+  if (current && current !== NEW_OPT && !list.includes(current)) {
+    opts.unshift(`<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}（不在列表里）</option>`);
+  }
+  opts.push(`<option value="${NEW_OPT}">＋ 新增一项…</option>`);
+  return opts.join('');
+}
+
 function renderReturnSelects() {
   if (!state.data) return;
   const r = state.data.returns;
-  $('#returnReason').innerHTML = (r.reasons || [])
-    .map((x) => `<option value="${escapeHtml(x)}">${escapeHtml(x)}</option>`)
-    .join('');
-  $('#returnRegion').innerHTML = (r.regions || [])
-    .map((x) => `<option value="${escapeHtml(x)}">${escapeHtml(x)}</option>`)
-    .join('');
+  const reason = $('#returnReason');
+  const region = $('#returnRegion');
+  const keepReason = reason.value;
+  const keepRegion = region.value;
+  reason.innerHTML = composerOptions(r.reasons || [], keepReason);
+  region.innerHTML = composerOptions(r.regions || [], keepRegion);
+  rememberPick(reason, reason.value);
+  rememberPick(region, region.value);
 }
+
+/* 录入区下拉里选了「＋ 新增一项…」：就地输入，保存后自动选中 */
+[
+  ['#returnReason', 'reasons'],
+  ['#returnRegion', 'regions'],
+].forEach(([sel, kind]) => {
+  $(sel).addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.value !== NEW_OPT) {
+      rememberPick(el, el.value);
+      return;
+    }
+    askNewListValue(el, kind, (v) => {
+      el.value = v;
+      rememberPick(el, v);
+    });
+  });
+});
 
 async function loadReturnList() {
   const res = await api(`/api/returns/list?date=${state.date}`);
@@ -872,6 +1016,7 @@ $('#returnQty').addEventListener('keydown', (e) => {
 $('#returnCancel').addEventListener('click', resetReturnComposer);
 
 function resetReturnComposer() {
+  dropPendingNewInputs($('#returnComposer'));
   $('#returnComposer').hidden = true;
   state.rSelected = null;
 }
@@ -964,8 +1109,8 @@ function renderDraftReturns(animate = true) {
           <div class="di-editrow">
             <label>数量<input class="di-num" type="number" step="any" value="${d.qty}" data-edit="qty"></label>
             <label>单价<input class="di-num" type="number" step="any" value="${d.price}" data-edit="price"></label>
-            <select class="di-sel" data-edit="reason" title="退货原因">${optionList(reasons, d.reason, '原因')}</select>
-            <select class="di-sel" data-edit="region" title="区域，改完按区域重新分段">${optionList(regions, d.region, '区域')}</select>
+            <select class="di-sel" data-edit="reason" title="退货原因，选项里没有就选最后一项自己填">${optionList(reasons, d.reason, '原因', true)}</select>
+            <select class="di-sel" data-edit="region" title="区域，改完按区域重新分段；选项里没有就选最后一项自己填">${optionList(regions, d.region, '区域', true)}</select>
           </div>
         </div>
         <button class="di-x" data-draft-del="${i}" title="从待导出里删掉">×</button>
@@ -1014,6 +1159,14 @@ $('#returnDraftList').addEventListener('change', (e) => {
   if (!d) return;
   if (el.tagName === 'SELECT') {
     const field = el.dataset.edit;
+    if (el.value === NEW_OPT) {
+      // 清单里这条选「＋ 新增一项…」：输完存进选项列表，这一条也跟着改成新值
+      askNewListValue(el, field === 'reason' ? 'reasons' : 'regions', (v) => {
+        d[field] = v;
+        renderDraftReturns(false);
+      });
+      return;
+    }
     if (field === 'reason') {
       d.reason = el.value;
       return;

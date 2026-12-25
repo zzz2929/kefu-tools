@@ -1113,7 +1113,23 @@ body.tour-open { overflow: hidden; }
   outline: none; border-color: var(--ink); background: #fff;
 }
 .di-amount { width: 72px; font-weight: 600; color: var(--ink); }
-.di-sel { max-width: 152px; }
+.di-sel { min-width: 92px; max-width: 168px; flex: 0 0 auto; }
+/* 下拉里选「＋ 新增一项…」后就地变出的输入框（清单内） */
+.di-new {
+  font-family: var(--mono); font-size: 11px;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--ink);
+  border-radius: 1px;
+  padding: 2px 4px;
+  width: 118px;
+}
+.di-new:focus { outline: none; box-shadow: inset 0 -2px 0 rgba(178, 42, 34, .25); }
+/* 录入表单里的同款输入框（跟随 .field 的宽度与字号） */
+label.field > .new-value {
+  width: 100%;
+  margin-top: 6px;
+}
 .di-editrow {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
   margin-top: 5px;
