@@ -682,9 +682,10 @@ button { font-family: inherit; cursor: pointer; }
 
 /* ---------------- toast ---------------- */
 .toast-wrap {
-  position: fixed; right: 24px; bottom: 24px;
-  display: flex; flex-direction: column; gap: 10px;
+  position: fixed; right: 20px; top: 16px;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
   z-index: 50;
+  pointer-events: none; /* 顶部会压在页头附近，别挡住下面的按钮 */
 }
 
 .toast {
